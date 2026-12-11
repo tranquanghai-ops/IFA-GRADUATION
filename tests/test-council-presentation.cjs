@@ -174,6 +174,31 @@ test('guest score identity matches saved email and council slots are isolated', 
   assert.doesNotMatch(editor.split('window.quickAddCouncilMemberSlot')[1].split('window.quickRemoveCouncilMemberSlot')[0], /act\.councilStructure\.slots\.push/);
 });
 
+test('scoring includes every assigned council member when saved slots are stale', async () => {
+  const { getCouncilMemberSlots } = await import('../js/grading/council-score-helpers.js');
+  const originalSlots = [
+    { key: 'chair', label: 'Chủ tịch', type: 'mandatory' },
+    { key: 'member', label: 'Ủy viên', type: 'mandatory' },
+    { key: 'secretary', label: 'Thư ký', type: 'mandatory' }
+  ];
+  const council = {
+    memberSlots: originalSlots,
+    membersBySlot: {
+      chair: { memberId: 'chair-1' },
+      member: { memberId: 'member-1' },
+      secretary: { memberId: 'secretary-1' },
+      member_2: { memberId: 'member-2', role: 'Ủy viên Hội đồng' },
+      member_3: { memberId: 'member-3', role: 'Ủy viên Hội đồng' }
+    }
+  };
+  const slots = getCouncilMemberSlots(council, { councilStructure: { slots: originalSlots } });
+  assert.equal(slots.length, 5);
+  assert.deepEqual(slots.map(slot => slot.key), ['chair', 'member', 'secretary', 'member_2', 'member_3']);
+  assert.equal(slots.filter(slot => slot.type === 'mandatory').length, 5);
+  assert.equal(slots[3].label, 'Ủy viên Hội đồng');
+  assert.equal(originalSlots.length, 3);
+});
+
 test('a completed student remains official after selection changes', () => {
   const workspace = read('js/grading/rubrics-workspace.js');
   const scoring = read('js/grading/rubrics-scoring.js');

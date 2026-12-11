@@ -140,8 +140,11 @@ export function resolveNumericToLetter(numericScore, act) {
 
 export function getOfficialDefenseScore(studentId, council, act, round) {
   if (!council || !act) return { score: null, isComplete: false, count: 0, mandatoryComplete: false };
-  const slots = getCouncilMemberSlots(council, act);
   const membersBySlot = council.membersBySlot || {};
+  const slots = getCouncilMemberSlots(council, act).filter(s => {
+    const assigned = membersBySlot[s.key];
+    return assigned && (assigned.canScore !== undefined ? assigned.canScore !== false : s.canScore !== false);
+  });
   const activityId = act.id;
   const councilId = council.id;
 
@@ -438,8 +441,11 @@ window.renderPostCouncilSection = function() {
     .filter(a => a.councilId === councilId)
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
-  const slots = getCouncilMemberSlots(council, act);
   const membersBySlot = council.membersBySlot || {};
+  const slots = getCouncilMemberSlots(council, act).filter(s => {
+    const assigned = membersBySlot[s.key];
+    return assigned && (assigned.canScore !== undefined ? assigned.canScore !== false : s.canScore !== false);
+  });
 
   const rowsHtml = assignments.map(asgn => {
     const sid = asgn.studentId;
@@ -454,7 +460,30 @@ window.renderPostCouncilSection = function() {
       const assigned = membersBySlot[s.key];
       const scorerId = getCouncilMemberScorerId(assigned);
       const scoreKey = scorerId ? `${activityId}_${councilId}_${sid}_${scorerId}` : null;
-      const score = scoreKey ? state.councilScores?.[scoreKey] : null;
+      const emailKey = assigned?.memberEmail
+        ? `${activityId}_${councilId}_${sid}_${String(assigned.memberEmail).toLowerCase().trim()}` : null;
+      const memberIdKey = assigned?.memberId
+        ? `${activityId}_${councilId}_${sid}_${String(assigned.memberId).trim()}` : null;
+      let score = (scoreKey ? state.councilScores?.[scoreKey] : null)
+        || (emailKey ? state.councilScores?.[emailKey] : null)
+        || (memberIdKey ? state.councilScores?.[memberIdKey] : null)
+        || (scoreKey ? targetRound?.councilScores?.[scoreKey] : null)
+        || (emailKey ? targetRound?.councilScores?.[emailKey] : null)
+        || (memberIdKey ? targetRound?.councilScores?.[memberIdKey] : null)
+        || (scoreKey ? targetRound?.councilRubricScores?.[scoreKey] : null)
+        || (emailKey ? targetRound?.councilRubricScores?.[emailKey] : null)
+        || null;
+
+      if (!score && state.councilScores) {
+        score = Object.values(state.councilScores).find(item =>
+          item && item.studentId === sid && item.councilId === councilId && (
+            item.scorerId === scorerId ||
+            (assigned?.memberEmail && String(item.scorerEmail || item.decidedBy || '').toLowerCase() === String(assigned.memberEmail).toLowerCase()) ||
+            (assigned?.memberId && item.scorerId === assigned.memberId) ||
+            item.slotKey === s.key
+          )
+        ) || null;
+      }
 
       if (!assigned) {
         return '<td class="p-2 text-center text-slate-300 font-mono text-[11px]">—</td>';
@@ -630,7 +659,7 @@ window.renderPostCouncilSection = function() {
             <th class="p-2 text-center">#</th>
             <th class="p-2">MSSV</th>
             <th class="p-2">Họ và tên</th>
-            ${slots.map(s => `<th class="p-2 text-center whitespace-nowrap">${s.label || s.name} ${s.type === 'guest' ? '<span class="text-indigo-600 font-normal">(Khách)</span>' : ''}</th>`).join('')}
+            ${slots.map(s => `<th class="p-2 text-center whitespace-nowrap"><span class="block">${escapeHtml(s.label || s.name || s.key)} ${s.type === 'guest' ? '<span class="text-indigo-600 font-normal">(Khách)</span>' : ''}</span><span class="block text-[10px] font-medium text-slate-600">${escapeHtml(membersBySlot[s.key]?.memberName || membersBySlot[s.key]?.name || '')}</span></th>`).join('')}
             <th class="p-2 text-center whitespace-nowrap bg-indigo-100/80 text-indigo-950">${finalHeaderTitle}</th>
           </tr>
         </thead>
