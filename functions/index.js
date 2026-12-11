@@ -245,8 +245,14 @@ async function uploadSessionHandler(req, res) {
       : (studentSubmissions?.currentSubmission ? [studentSubmissions.currentSubmission] : []);
     const currentAttemptCount = attempts.filter(a => a.status !== 'withdrawn').length;
 
-    // 5. Validate activity rules (deadline, attemptLimit, submissionEnabled)
-    validateActivity(activityDoc, currentAttemptCount);
+    // 5. Validate activity rules (deadline, attemptLimit, submissionEnabled, supplementary & overrides)
+    const override = roundDoc.submissionOverrides?.[studentId]?.[activityId] || null;
+    const slot = body.slot ? Number(body.slot) : null;
+    let slotAttemptCount = 0;
+    if (slot) {
+      slotAttemptCount = attempts.filter(a => a.status !== 'withdrawn' && Number(a.slot) === slot).length;
+    }
+    validateActivity(activityDoc, currentAttemptCount, override, { slot, slotAttemptCount });
 
     // 6. Resolve target Drive folder ID exclusively on server (ignore client body.folderId)
     // Server derives ROOT DATN -> Đợt DATN -> Mốc -> Sinh viên folder.
@@ -973,7 +979,8 @@ async function submitActivityHandler(req, res) {
   }
 
   try {
-    const { roundId, activityId, studentId: requestedStudentId, studentName, files } = req.body || {};
+    const body = req.body || {};
+    const { roundId, activityId, studentId: requestedStudentId, studentName, files } = body;
 
     if (!roundId || typeof roundId !== 'string') {
       return res.status(400).json({ error: 'MISSING_ROUND_ID', message: 'Thiếu thông tin roundId.' });
@@ -1096,11 +1103,22 @@ async function submitActivityHandler(req, res) {
 
       // (4) Server validation using real validateActivity from functions/validation.js
       const existingEntry = roundDoc.activitySubmissions?.[activityId]?.[effectiveStudentId] || { attempts: [] };
-      const completedAttempts = (existingEntry.attempts || []).filter(a => a && a.status === 'submitted').length;
+      const existingAttempts = Array.isArray(existingEntry.attempts) && existingEntry.attempts.length > 0
+        ? existingEntry.attempts
+        : (existingEntry.currentSubmission ? [existingEntry.currentSubmission] : []);
+      const completedAttempts = existingAttempts.filter(a => a && a.status === 'submitted').length;
+
+      const override = roundDoc.submissionOverrides?.[effectiveStudentId]?.[activityId] || null;
+      const slot = body.slot ? Number(body.slot) : null;
+      const slotTitle = body.slotTitle || '';
+      let slotAttemptCount = 0;
+      if (slot) {
+        slotAttemptCount = existingAttempts.filter(a => a.status !== 'withdrawn' && Number(a.slot) === slot).length;
+      }
 
       if (!req.auth.isAdmin) {
         try {
-          validateActivity(activity, completedAttempts);
+          validateActivity(activity, completedAttempts, override, { slot, slotAttemptCount });
         } catch (actErr) {
           return res.status(400).json({
             error: 'ACTIVITY_VALIDATION_FAILED',
@@ -1112,9 +1130,16 @@ async function submitActivityHandler(req, res) {
       // Check deadline & determine isLate
       const now = new Date();
       let isLate = false;
-      const deadlineStr = activity.submissionConfig?.deadlineMode === 'custom' && activity.submissionConfig?.deadlineAt
-        ? activity.submissionConfig.deadlineAt
-        : (activity.endAt || activity.submissionDeadline);
+      let deadlineStr = null;
+      if (override?.supplementary?.enabled || override?.isSupplementary) {
+        deadlineStr = override.supplementary?.deadlineAt || override.allowUntil;
+      } else if (override?.allowUntil) {
+        deadlineStr = override.allowUntil;
+      } else if (activity.submissionConfig?.deadlineMode === 'custom' && activity.submissionConfig?.deadlineAt) {
+        deadlineStr = activity.submissionConfig.deadlineAt;
+      } else {
+        deadlineStr = activity.endAt || activity.submissionDeadline;
+      }
       if (deadlineStr) {
         const deadline = new Date(deadlineStr);
         if (!isNaN(deadline.getTime()) && now > deadline) {
@@ -1122,7 +1147,7 @@ async function submitActivityHandler(req, res) {
         }
       }
 
-      const attemptNum = (existingEntry.attempts || []).length + 1;
+      const attemptNum = existingAttempts.length + 1;
       const receiptId = 'REC-' + Date.now().toString(36).toUpperCase() + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
 
       const submissionMetadata = {
@@ -1140,7 +1165,20 @@ async function submitActivityHandler(req, res) {
         submittedBy: req.auth.email || effectiveStudentId,
       };
 
-      const newAttempts = [...(existingEntry.attempts || []), submissionMetadata];
+      if (override?.supplementary?.enabled || override?.isSupplementary || slot) {
+        submissionMetadata.isSupplementary = true;
+        if (slot) {
+          submissionMetadata.slot = slot;
+          submissionMetadata.slotTitle = slotTitle || ('File ' + slot);
+          submissionMetadata.slotAttempt = slotAttemptCount + 1;
+        }
+      }
+
+      const newAttempts = [...existingAttempts, submissionMetadata];
+      const newSupplementarySubmissions = {
+        ...(existingEntry.supplementarySubmissions || {}),
+        ...(slot ? { [slot]: submissionMetadata } : {})
+      };
 
       // Prepare partial update
       const partialUpdate = {
@@ -1149,6 +1187,7 @@ async function submitActivityHandler(req, res) {
             [effectiveStudentId]: {
               currentSubmission: submissionMetadata,
               attempts: newAttempts,
+              ...(Object.keys(newSupplementarySubmissions).length > 0 ? { supplementarySubmissions: newSupplementarySubmissions } : {}),
             },
           },
         },
@@ -1171,7 +1210,7 @@ async function submitActivityHandler(req, res) {
         finalAttempts = newAttempts;
         latestRoundDoc = roundDoc;
         latestActivity = activity;
-        previousAttemptsList = existingEntry.attempts || [];
+        previousAttemptsList = existingAttempts;
       } catch (writeErr) {
         if (
           writeErr.statusCode === 412 ||
@@ -1198,7 +1237,7 @@ async function submitActivityHandler(req, res) {
     // (5b) Priority 6: Safe archiving of previous attempts into "File cũ" subfolder
     let archivedPreviousCount = 0;
     try {
-      if (previousAttemptsList.length > 0 && latestRoundDoc && latestActivity) {
+      if (latestRoundDoc && latestActivity) {
         const studentFolderId = await resolveTargetDriveFolder({
           roundDoc: latestRoundDoc,
           activityDoc: latestActivity,
@@ -1206,9 +1245,24 @@ async function submitActivityHandler(req, res) {
           serverToken,
         });
         if (studentFolderId) {
+          const priorEntry = latestRoundDoc.activitySubmissions?.[activityId]?.[effectiveStudentId] || {};
+          const otherActiveSlots = Object.entries(priorEntry.supplementarySubmissions || {})
+            .filter(([slot]) => !finalSubmission.isSupplementary || Number(slot) !== Number(finalSubmission.slot))
+            .flatMap(([, submission]) => submission?.files || []);
+          const keepFileIds = [...verifiedFiles, ...otherActiveSlots]
+            .map(file => file.providerFileId || file.fileId)
+            .filter(Boolean);
+          const attemptsToArchive = finalSubmission.isSupplementary && finalSubmission.slot
+            ? previousAttemptsList.filter(attempt => Number(attempt.slot) === Number(finalSubmission.slot))
+            : previousAttemptsList.filter(attempt => !attempt.isSupplementary);
           const archiveResult = await archivePreviousAttemptFiles({
             studentFolderId,
-            previousAttempts: previousAttemptsList,
+            previousAttempts: attemptsToArchive,
+            studentId: effectiveStudentId,
+            activityId,
+            roundId,
+            keepFileIds,
+            sweepUncommitted: !finalSubmission.isSupplementary,
           });
           archivedPreviousCount = archiveResult.archivedCount;
           if (archiveResult.errors && archiveResult.errors.length > 0) {

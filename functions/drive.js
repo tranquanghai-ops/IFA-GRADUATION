@@ -755,10 +755,10 @@ async function getOrCreateDriveChildFolder({ parentFolderId, folderName, folderT
  * @param {{ fileId: string, fromFolderId?: string, toFolderId: string }} params
  * @returns {Promise<boolean>}
  */
-async function moveDriveFile({ fileId, fromFolderId, toFolderId }) {
+async function moveDriveFile({ fileId, fromFolderId, toFolderId, newName }) {
   if (!fileId || !toFolderId) return false;
   if (_testDriveDriver && typeof _testDriveDriver.moveDriveFile === 'function') {
-    return _testDriveDriver.moveDriveFile({ fileId, fromFolderId, toFolderId });
+    return _testDriveDriver.moveDriveFile({ fileId, fromFolderId, toFolderId, newName });
   }
   const config = await loadDriveConfig();
   if (!config) return false;
@@ -772,9 +772,44 @@ async function moveDriveFile({ fileId, fromFolderId, toFolderId }) {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({}),
+    body: JSON.stringify(newName ? { name: newName } : {}),
   });
-  return res.ok;
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    throw new Error(`Drive move failed (HTTP ${res.status}): ${data?.error?.message || 'unknown error'}`);
+  }
+  return true;
+}
+
+/** Lists all files directly in one Drive folder, including every page. */
+async function listDriveFilesInFolder(folderId) {
+  if (_testDriveDriver && typeof _testDriveDriver.listDriveFilesInFolder === 'function') {
+    return _testDriveDriver.listDriveFilesInFolder(folderId);
+  }
+  const config = await loadDriveConfig();
+  if (!config) throw new Error('Drive not configured');
+  const accessToken = await getAccessToken(config);
+  const files = [];
+  let pageToken = '';
+  do {
+    const escapedFolder = String(folderId).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    const params = new URLSearchParams({
+      q: `'${escapedFolder}' in parents and trashed = false`,
+      fields: 'nextPageToken,files(id,name,mimeType,appProperties)',
+      pageSize: '1000',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+    });
+    if (pageToken) params.set('pageToken', pageToken);
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(`Drive list failed (HTTP ${res.status}): ${data?.error?.message || 'unknown error'}`);
+    files.push(...(data.files || []));
+    pageToken = data.nextPageToken || '';
+  } while (pageToken);
+  return files;
 }
 
 /**
@@ -782,57 +817,108 @@ async function moveDriveFile({ fileId, fromFolderId, toFolderId }) {
  * @param {{ studentFolderId: string, previousAttempts: Array<object> }} params
  * @returns {Promise<{ archivedCount: number, oldFolderId: string|null, errors: Array<string> }>}
  */
-async function archivePreviousAttemptFiles({ studentFolderId, previousAttempts }) {
-  if (!studentFolderId || !Array.isArray(previousAttempts) || previousAttempts.length === 0) {
+async function archivePreviousAttemptFiles({
+  studentFolderId,
+  previousAttempts = [],
+  studentId,
+  activityId,
+  roundId,
+  keepFileIds = [],
+  sweepUncommitted = true,
+}) {
+  if (!studentFolderId) {
     return { archivedCount: 0, oldFolderId: null, errors: [] };
   }
   if (_testDriveDriver && typeof _testDriveDriver.archivePreviousAttemptFiles === 'function') {
-    return _testDriveDriver.archivePreviousAttemptFiles({ studentFolderId, previousAttempts });
+    return _testDriveDriver.archivePreviousAttemptFiles({
+      studentFolderId,
+      previousAttempts,
+      studentId,
+      activityId,
+      roundId,
+      keepFileIds,
+      sweepUncommitted,
+    });
   }
 
   const errors = [];
   let archivedCount = 0;
+  let trashedCount = 0;
   let oldFolderId = null;
 
   try {
-    const oldFolderRes = await getOrCreateDriveChildFolder({
-      parentFolderId: studentFolderId,
-      folderName: 'File cũ',
-      folderType: 'archive_old_submissions'
-    });
-    oldFolderId = oldFolderRes?.folderId || null;
-    if (!oldFolderId) {
-      throw new Error('Không thể tạo hoặc tìm thấy thư mục "File cũ"');
+    const protectedIds = new Set((Array.isArray(keepFileIds) ? keepFileIds : []).filter(Boolean));
+    const filesInFolder = roundId && activityId && studentId
+      ? await listDriveFilesInFolder(studentFolderId)
+      : null;
+    const filesById = new Map((filesInFolder || []).filter(file => file?.id).map(file => [file.id, file]));
+    const submittedFiles = new Map();
+
+    for (const att of previousAttempts || []) {
+      for (const file of att?.files || []) {
+        const fileId = file?.providerFileId || file?.fileId;
+        if (att?.status === 'submitted' && fileId && !protectedIds.has(fileId)
+          && (file.storageProvider === 'google_drive' || !file.storageProvider)
+          && (!filesInFolder || filesById.has(fileId))) submittedFiles.set(fileId, att.attempt || 1);
+      }
     }
 
-    for (const att of previousAttempts) {
-      if (att && att.status !== 'withdrawn' && Array.isArray(att.files)) {
-        for (const file of att.files) {
-          const fId = file?.providerFileId || file?.fileId;
-          if (fId && (file?.storageProvider === 'google_drive' || !file?.storageProvider)) {
-            try {
-              const moved = await moveDriveFile({
-                fileId: fId,
-                fromFolderId: studentFolderId,
-                toFolderId: oldFolderId
-              });
-              if (moved) {
-                archivedCount++;
-              } else {
-                errors.push(`Không thể di chuyển file ${fId} vào "File cũ"`);
-              }
-            } catch (moveErr) {
-              errors.push(`Lỗi di chuyển file ${fId}: ${moveErr.message}`);
-            }
-          }
+    const unsubmittedFiles = new Set();
+    if (sweepUncommitted && filesInFolder) {
+      for (const file of filesInFolder) {
+        const props = file?.appProperties || {};
+        if (file?.id && !protectedIds.has(file.id)
+          && file.mimeType !== 'application/vnd.google-apps.folder'
+          && props.app === 'ifa-graduation'
+          && props.roundId === roundId && props.activityId === activityId
+          && String(props.studentId || '').toUpperCase() === String(studentId).toUpperCase()) {
+          if (!submittedFiles.has(file.id)) unsubmittedFiles.add(file.id);
         }
+      }
+    }
+
+    if (submittedFiles.size > 0) {
+      const oldFolderRes = await getOrCreateDriveChildFolder({
+        parentFolderId: studentFolderId,
+        folderName: 'File cũ',
+        folderType: 'archive_old_submissions'
+      });
+      oldFolderId = oldFolderRes?.folderId || null;
+      if (!oldFolderId) throw new Error('Không thể tạo hoặc tìm thấy thư mục "File cũ"');
+    }
+
+    for (const [fileId, attempt] of submittedFiles) {
+      try {
+        const originalName = filesById.get(fileId)?.name || '';
+        const suffix = ` (${fileId.slice(-8)})`;
+        const dot = originalName.lastIndexOf('.');
+        const newName = originalName
+          ? (dot > 0 ? `Nộp lần ${attempt} - ${originalName.slice(0, dot)}${suffix}${originalName.slice(dot)}` : `Nộp lần ${attempt} - ${originalName}${suffix}`)
+          : undefined;
+        const moved = await moveDriveFile({ fileId, fromFolderId: studentFolderId, toFolderId: oldFolderId, newName });
+        if (moved) archivedCount++;
+        else errors.push(`Không thể di chuyển file ${fileId} vào "File cũ"`);
+      } catch (moveErr) {
+        errors.push(`Lỗi di chuyển file ${fileId}: ${moveErr.message}`);
+      }
+    }
+
+    // An upload that never reached submit-activity is not an attempt. Move it
+    // to Drive Trash only after the current submission is durably recorded.
+    for (const fileId of unsubmittedFiles) {
+      try {
+        const trashed = await trashDriveFile(fileId);
+        if (trashed) trashedCount++;
+        else errors.push(`Không thể xóa file chưa nộp ${fileId}`);
+      } catch (trashErr) {
+        errors.push(`Lỗi xóa file chưa nộp ${fileId}: ${trashErr.message}`);
       }
     }
   } catch (err) {
     errors.push(err.message);
   }
 
-  return { archivedCount, oldFolderId, errors };
+  return { archivedCount, trashedCount, oldFolderId, errors };
 }
 
 module.exports = {
@@ -850,6 +936,7 @@ module.exports = {
   validateRootDriveFolder,
   getOrCreateDriveChildFolder,
   moveDriveFile,
+  listDriveFilesInFolder,
   archivePreviousAttemptFiles,
   setTestDriveDriver,
   _setTestDriveDriver: setTestDriveDriver,

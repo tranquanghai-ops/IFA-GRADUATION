@@ -16,13 +16,13 @@
 | :--- | :--- | :--- | :--- |
 | **Hosting** | `ifa-graduation` | `npx firebase-tools deploy --only hosting --project ifa-graduation` | Luôn chỉ deploy hosting |
 | **Firestore Rules** | `ifa-graduation` | `npx firebase-tools deploy --only firestore:rules --project ifa-graduation` | Chỉ chạy khi có phê duyệt rules |
-| **Cloud Functions** | `ifa-activities` | Quản lý tại repo backend shared | **TUYỆT ĐỐI KHÔNG** deploy functions vào `ifa-graduation` |
+| **Cloud Functions** | `ifa-activities` | `npx firebase deploy --only functions:graduation-api:graduationApi --project ifa-activities --config firebase.graduation-functions.json` | Chỉ deploy đúng codebase `graduation-api` và hàm `graduationApi` |
 
 > [!WARNING]
 > 1. **KHÔNG deploy nhầm vào tknt-tdtu**:
 >    Dự án `tknt-tdtu` là snapshot lưu trữ cũ. Tuyệt đối không dùng lệnh `firebase use tknt-tdtu` hay deploy vào project này.
 > 2. **KHÔNG deploy functions vào ifa-graduation**:
->    Backend `graduationApi` chạy trên `ifa-activities`. Repo này chỉ chứa frontend và cấu hình rules.
+>    Backend `graduationApi` chạy trên `ifa-activities`. Cấu hình `firebase.graduation-functions.json` chỉ dùng cho bản vá backend này; không deploy các hàm dùng chung khác.
 
 ---
 

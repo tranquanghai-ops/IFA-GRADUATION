@@ -127,7 +127,7 @@ function validateFile(fileMeta, customMaxBytes, acceptedExtensions) {
  * @param {number} currentAttempt — 0-based current attempt count for this student
  * @throws {ValidationError}
  */
-function validateActivity(activity, currentAttempt) {
+function validateActivity(activity, currentAttempt, override = null, fileMeta = null) {
   if (!activity) {
     throw new ValidationError('Không tìm thấy thông tin hoạt động');
   }
@@ -138,9 +138,51 @@ function validateActivity(activity, currentAttempt) {
 
   const now = new Date();
 
-  // Check deadline
+  // 1. Supplementary Submission Mode (Nộp bổ sung riêng sau Hội đồng)
+  if (override?.supplementary?.enabled || override?.isSupplementary) {
+    const supp = override.supplementary || {};
+    const suppDeadlineStr = supp.deadlineAt || override.allowUntil;
+    if (suppDeadlineStr) {
+      const suppDeadline = suppDeadlineStr instanceof Date ? suppDeadlineStr : new Date(suppDeadlineStr);
+      if (!isNaN(suppDeadline.getTime()) && now > suppDeadline) {
+        throw new ValidationError('Đã quá thời hạn nộp bổ sung: ' + suppDeadline.toLocaleString('vi-VN'));
+      }
+    }
+
+    // Slot-specific attempt limit check (strictly isolated per slot, never leaks official attempts)
+    const slotNum = fileMeta?.slot ? Number(fileMeta.slot) : null;
+    if (Array.isArray(supp.slots) && supp.slots.length > 0) {
+      if (!slotNum) {
+        throw new ValidationError('Vui lòng chọn đúng mục file cần nộp bổ sung.');
+      }
+      const targetSlot = supp.slots.find(s => Number(s.slot) === slotNum);
+      if (!targetSlot) {
+        throw new ValidationError(`Mục nộp bổ sung (File ${slotNum}) không tồn tại.`);
+      }
+      const slotLimit = Number(targetSlot.maxAttempts) || 1;
+      const slotAttempts = (fileMeta && fileMeta.slotAttemptCount !== undefined && fileMeta.slotAttemptCount !== null)
+        ? Number(fileMeta.slotAttemptCount)
+        : 0;
+      if (slotAttempts >= slotLimit) {
+        throw new ValidationError(`Bạn đã nộp đủ số lần cho phép của file "${targetSlot.title || ('File ' + slotNum)}" (${slotLimit} lần)`);
+      }
+    } else {
+      const maxAtt = Number(supp.maxAttempts) || 1;
+      const currentAtt = (fileMeta && fileMeta.slotAttemptCount !== undefined && fileMeta.slotAttemptCount !== null)
+        ? Number(fileMeta.slotAttemptCount)
+        : 0;
+      if (currentAtt >= maxAtt) {
+        throw new ValidationError(`Bạn đã nộp đủ số lần cho phép nộp bổ sung (${maxAtt} lần)`);
+      }
+    }
+    return;
+  }
+
+  // 2. Regular Deadlines & Standard Overrides
   let deadlineStr = null;
-  if (activity.submissionConfig?.deadlineAt) {
+  if (override?.allowUntil) {
+    deadlineStr = override.allowUntil;
+  } else if (activity.submissionConfig?.deadlineAt) {
     deadlineStr = activity.submissionConfig.deadlineAt;
   } else if (activity.submissionConfig?.deadlineMode === 'custom' && activity.submissionConfig?.deadlineAt) {
     deadlineStr = activity.submissionConfig.deadlineAt;
@@ -171,18 +213,20 @@ function validateActivity(activity, currentAttempt) {
   } else if (!activity.submissionConfig && (activity.startAt || activity.submissionOpenAt)) {
     openAtStr = activity.startAt || activity.submissionOpenAt;
   }
-  if (openAtStr) {
+  if (openAtStr && !override?.allowUntil) {
     const openAt = openAtStr instanceof Date ? openAtStr : new Date(openAtStr);
     if (!isNaN(openAt.getTime()) && now < openAt) {
       throw new ValidationError('Chưa đến thời gian nhận hồ sơ: ' + openAt.toLocaleString('vi-VN'));
     }
   }
 
-  const attemptLimit =
+  const baseAttemptLimit =
     Number(activity.submissionConfig?.maxAttempts) ||
     Number(activity.maxAttempts) ||
     Number(activity.attemptLimit) ||
     3;
+  const extraAttempts = Number(override?.extraAttempts) || 0;
+  const attemptLimit = baseAttemptLimit + extraAttempts;
 
   if (currentAttempt >= attemptLimit) {
     throw new ValidationError(

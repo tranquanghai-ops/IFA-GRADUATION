@@ -219,9 +219,120 @@ test('D. Backend & Google Drive "File cũ" Archiving Suite', async (t) => {
     assert.equal(movedCalls[0].toFolderId, 'folder-old-files-123');
   });
 
+  await t.test('4b. trashes an upload that was never submitted', async () => {
+    const movedCalls = [];
+    const trashedIds = [];
+    let folderCreations = 0;
+    setTestDriveDriver({
+      listDriveFilesInFolder: async () => [
+        { id: 'new-active-file-123', name: 'Do an.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'dec-2026', activityId: 'review-3', studentId: '12200254' } },
+        { id: 'older-upload-file-456', name: 'Do an.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'dec-2026', activityId: 'review-3', studentId: '12200254' } },
+        { id: 'other-student-file-789', name: 'Do an.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'dec-2026', activityId: 'review-3', studentId: '11900395' } },
+        { id: 'manual-file-321', name: 'manual.pdf', mimeType: 'application/pdf', appProperties: {} }
+      ],
+      getOrCreateDriveChildFolder: async () => {
+        folderCreations++;
+        return { folderId: 'archive-folder-123' };
+      },
+      moveDriveFile: async params => {
+        movedCalls.push(params);
+        return true;
+      },
+      trashDriveFile: async fileId => { trashedIds.push(fileId); return true; }
+    });
+
+    const result = await archivePreviousAttemptFiles({
+      studentFolderId: '1234567890123456789012345_student_nga',
+      previousAttempts: [],
+      keepFileIds: ['new-active-file-123'],
+      roundId: 'dec-2026',
+      activityId: 'review-3',
+      studentId: '12200254'
+    });
+    assert.equal(result.archivedCount, 0);
+    assert.equal(result.trashedCount, 1);
+    assert.equal(folderCreations, 0);
+    assert.deepEqual(movedCalls, []);
+    assert.deepEqual(trashedIds, ['older-upload-file-456']);
+  });
+
+  await t.test('4d. archives only submitted attempts with their attempt number', async () => {
+    const movedCalls = [];
+    const trashedIds = [];
+    setTestDriveDriver({
+      listDriveFilesInFolder: async () => [
+        { id: 'current-file-123', name: 'Report.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'round-1', activityId: 'activity-1', studentId: '123' } },
+        { id: 'submitted-file-456', name: 'Report.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'round-1', activityId: 'activity-1', studentId: '123' } },
+        { id: 'abandoned-file-789', name: 'Report.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'round-1', activityId: 'activity-1', studentId: '123' } }
+      ],
+      getOrCreateDriveChildFolder: async () => ({ folderId: 'archive-folder-123' }),
+      moveDriveFile: async params => { movedCalls.push(params); return true; },
+      trashDriveFile: async fileId => { trashedIds.push(fileId); return true; }
+    });
+    const result = await archivePreviousAttemptFiles({
+      studentFolderId: '1234567890123456789012345_student_nga',
+      previousAttempts: [{ attempt: 1, status: 'submitted', files: [{ providerFileId: 'submitted-file-456', storageProvider: 'google_drive' }] }],
+      keepFileIds: ['current-file-123'],
+      roundId: 'round-1', activityId: 'activity-1', studentId: '123'
+    });
+    assert.equal(result.archivedCount, 1);
+    assert.equal(result.trashedCount, 1);
+    assert.deepEqual(movedCalls.map(call => call.fileId), ['submitted-file-456']);
+    assert.match(movedCalls[0].newName, /^Nộp lần 1 - Report \([\w-]+\)\.pdf$/);
+    assert.deepEqual(trashedIds, ['abandoned-file-789']);
+  });
+
+  await t.test('4e. names older official files by submission 1 and 2 while retaining submission 3', async () => {
+    const movedCalls = [];
+    setTestDriveDriver({
+      listDriveFilesInFolder: async () => ['first-file-111', 'second-file-222', 'third-file-333'].map(id => ({
+        id, name: 'Report.pdf', mimeType: 'application/pdf',
+        appProperties: { app: 'ifa-graduation', roundId: 'round-1', activityId: 'activity-1', studentId: '123' }
+      })),
+      getOrCreateDriveChildFolder: async () => ({ folderId: 'archive-folder-123' }),
+      moveDriveFile: async params => { movedCalls.push(params); return true; },
+      trashDriveFile: async () => { throw new Error('Official submissions must not be trashed'); }
+    });
+    const result = await archivePreviousAttemptFiles({
+      studentFolderId: '1234567890123456789012345_student_nga',
+      previousAttempts: [1, 2].map(attempt => ({
+        attempt, status: 'submitted',
+        files: [{ providerFileId: attempt === 1 ? 'first-file-111' : 'second-file-222', storageProvider: 'google_drive' }]
+      })),
+      keepFileIds: ['third-file-333'], roundId: 'round-1', activityId: 'activity-1', studentId: '123'
+    });
+    assert.equal(result.archivedCount, 2);
+    assert.equal(result.trashedCount, 0);
+    assert.match(movedCalls[0].newName, /^Nộp lần 1 - Report /);
+    assert.match(movedCalls[1].newName, /^Nộp lần 2 - Report /);
+  });
+
+  await t.test('4c. leaves the current file and unrelated files untouched', async () => {
+    let folderCreations = 0;
+    setTestDriveDriver({
+      listDriveFilesInFolder: async () => [
+        { id: 'active-file-123', name: 'Report.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'round-1', activityId: 'activity-1', studentId: '123' } },
+        { id: 'other-activity-456', name: 'Report.pdf', mimeType: 'application/pdf', appProperties: { app: 'ifa-graduation', roundId: 'round-1', activityId: 'activity-2', studentId: '123' } }
+      ],
+      getOrCreateDriveChildFolder: async () => { folderCreations++; return { folderId: 'archive' }; }
+    });
+    const result = await archivePreviousAttemptFiles({
+      studentFolderId: '1234567890123456789012345_student_nga',
+      previousAttempts: [],
+      keepFileIds: ['active-file-123'],
+      roundId: 'round-1',
+      activityId: 'activity-1',
+      studentId: '123'
+    });
+    assert.equal(result.archivedCount, 0);
+    assert.equal(folderCreations, 0);
+  });
+
   await t.test('5. submitActivityHandler integrates archivePreviousAttemptFiles after commit', () => {
     assert.match(backendSource, /archivePreviousAttemptFiles\(\{/);
     assert.match(backendSource, /studentFolderId,/);
-    assert.match(backendSource, /previousAttempts: previousAttemptsList/);
+    assert.match(backendSource, /previousAttempts: attemptsToArchive/);
+    assert.match(backendSource, /const keepFileIds = \[\.\.\.verifiedFiles, \.\.\.otherActiveSlots\]/);
+    assert.doesNotMatch(backendSource, /validatedFiles/);
   });
 });

@@ -50,6 +50,7 @@ npx firebase-tools deploy --only hosting --project ifa-graduation
 ```
 > [!WARNING]
 > Tuyệt đối **KHÔNG** deploy Cloud Functions vào project `ifa-graduation`. Backend `graduationApi` được triển khai trên project trung tâm **`ifa-activities`**.
+> Khi sửa backend nộp bài, chỉ triển khai `graduationApi` bằng `firebase.graduation-functions.json` theo [hướng dẫn triển khai](docs/DEPLOYMENT.md).
 
 ---
 
