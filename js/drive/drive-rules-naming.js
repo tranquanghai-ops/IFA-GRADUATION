@@ -552,12 +552,16 @@ window.getEffectiveSubmissionRules = function(studentId, activity, round) {
     };
   };
 
-  const attemptsList = Array.isArray(subRecord?.attempts) && subRecord.attempts.length > 0
-    ? subRecord.attempts.map((att, i) => normalizeAttempt(att, i))
-    : (subRecord?.currentSubmission ? [normalizeAttempt(subRecord.currentSubmission, 0)] : []);
-  const currentSub = subRecord?.currentSubmission
-    ? normalizeAttempt(subRecord.currentSubmission, attemptsList.length > 0 ? attemptsList.length - 1 : 0)
-    : (attemptsList.length > 0 ? attemptsList[attemptsList.length - 1] : null);
+  const rawAttempts = Array.isArray(subRecord?.attempts) && subRecord.attempts.length > 0
+    ? subRecord.attempts
+    : (subRecord?.currentSubmission ? [subRecord.currentSubmission] : []);
+  const attemptsList = rawAttempts
+    .filter(att => att && att.status !== 'withdrawn')
+    .map((att, i) => ({ ...normalizeAttempt(att, i), attempt: i + 1 }));
+  const rawCurrent = subRecord?.currentSubmission;
+  const currentSub = (rawCurrent && rawCurrent.status !== 'withdrawn')
+    ? { ...normalizeAttempt(rawCurrent, attemptsList.length > 0 ? attemptsList.length - 1 : 0), attempt: attemptsList.length || 1 }
+    : null;
 
   const completedAttempts = attemptsList.filter(a => a && a.status !== 'withdrawn').length;
   const remainingAttempts = Math.max(0, totalAllowedAttempts - completedAttempts);

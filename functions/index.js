@@ -1147,7 +1147,8 @@ async function submitActivityHandler(req, res) {
         }
       }
 
-      const attemptNum = existingAttempts.length + 1;
+      const activeAttempts = existingAttempts.filter(a => a && a.status !== 'withdrawn');
+      const attemptNum = activeAttempts.length + 1;
       const receiptId = 'REC-' + Date.now().toString(36).toUpperCase() + '-' + crypto.randomBytes(3).toString('hex').toUpperCase();
 
       const submissionMetadata = {
@@ -1174,7 +1175,7 @@ async function submitActivityHandler(req, res) {
         }
       }
 
-      const newAttempts = [...existingAttempts, submissionMetadata];
+      const newAttempts = [...activeAttempts, submissionMetadata];
       const newSupplementarySubmissions = {
         ...(existingEntry.supplementarySubmissions || {}),
         ...(slot ? { [slot]: submissionMetadata } : {})
@@ -1402,23 +1403,15 @@ async function withdrawActivityHandler(req, res) {
       };
 
       const targetAttempt = attemptNum || subEntry.currentSubmission.attempt;
-      const updatedAttempts = (subEntry.attempts || []).map(att => {
-        if (att.receiptId === withdrawnSubmission.receiptId || (!att.receiptId && att.attempt === targetAttempt)) {
-          return {
-            ...att,
-            status: 'withdrawn',
-            withdrawnAt: now.toISOString(),
-            withdrawnBy: req.auth.email || effectiveStudentId,
-          };
-        }
-        return att;
-      });
+      const updatedAttempts = (subEntry.attempts || []).filter(att =>
+        att && att.status !== 'withdrawn' && !(att.receiptId === withdrawnSubmission.receiptId || (!att.receiptId && att.attempt === targetAttempt))
+      );
 
       const partialUpdate = {
         activitySubmissions: {
           [activityId]: {
             [effectiveStudentId]: {
-              currentSubmission: withdrawnSubmission,
+              currentSubmission: null,
               attempts: updatedAttempts,
             },
           },
