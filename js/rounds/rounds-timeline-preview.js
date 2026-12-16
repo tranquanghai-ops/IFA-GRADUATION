@@ -346,6 +346,21 @@ window.openStudentTimelineEvent = function(weekNumber, eventIndex, roundId = nul
     } else {
       slot.innerHTML = renderStudentSubmissionPanel(activity, submissionRound);
     }
+    const subActor = (typeof getEffectiveActor === 'function') ? getEffectiveActor() : (state.user || {});
+    const subSid = state.userStudentId
+      || state.studentMssv
+      || state.myRegistration?.studentId
+      || subActor?.studentId
+      || (subActor?.email && /^\d{7,10}@/.test(subActor.email) ? subActor.email.split('@')[0] : '');
+    if (typeof window.ensureStudentSubmissionsLoaded === 'function' && submissionRound?.id && subSid) {
+      window.ensureStudentSubmissionsLoaded(submissionRound.id, subSid).then(() => {
+        const liveSlot = dialog.querySelector('#student-timeline-submission-slot');
+        if (liveSlot && document.body.contains(dialog) && typeof renderStudentSubmissionPanel === 'function') {
+          liveSlot.innerHTML = renderStudentSubmissionPanel(activity, submissionRound);
+          if (typeof refreshStudentMilestoneCountdowns === 'function') refreshStudentMilestoneCountdowns();
+        }
+      }).catch(() => {});
+    }
   }
   if (typeof ensureStudentMilestoneCountdownClock === 'function') ensureStudentMilestoneCountdownClock();
   if (typeof refreshStudentMilestoneCountdowns === 'function') refreshStudentMilestoneCountdowns();

@@ -317,6 +317,10 @@ async function checkStudentEligibilityAndRegistration(roundId) {
       // Expected for draft or unrelated assignments under least-privilege Rules.
       state.myOfficialAssignment = null;
     }
+
+    if (typeof window.ensureStudentSubmissionsLoaded === 'function' && roundId && mssv) {
+      await window.ensureStudentSubmissionsLoaded(roundId, mssv).catch(() => {});
+    }
     if (regDoc.exists()) {
       state.myRegistration = normalizeOfficialAssignment(state.myOfficialAssignment, regDoc.data());
       const isDraft = state.myRegistration?.status === 'draft';
