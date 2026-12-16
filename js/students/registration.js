@@ -227,9 +227,10 @@ async function checkStudentEligibilityAndRegistration(roundId) {
       getDoc(doc(db, 'graduationRounds', roundId, 'officialAssignments', mssv)).catch(() => null)
     ]);
 
+    const isForceStopped = Boolean(elDoc?.exists() && elDoc.data()?.forceStopped === true);
     const isSelfJoined = Boolean(elDoc?.exists() && (elDoc.data()?.joinMethod === 'link' || elDoc.data()?.source === 'self_join_link'));
-    const hasExplicitBlacklist = Boolean(elDoc?.exists() && elDoc.data()?.eligible === false && !isSelfJoined);
-    const hasExplicitEligible = Boolean(elDoc?.exists() && (isSelfJoined ? (elDoc.data()?.eligible === true) : (elDoc.data()?.eligible !== false)));
+    const hasExplicitBlacklist = isForceStopped || Boolean(elDoc?.exists() && elDoc.data()?.eligible === false && !isSelfJoined);
+    const hasExplicitEligible = !isForceStopped && Boolean(elDoc?.exists() && (isSelfJoined ? (elDoc.data()?.eligible === true) : (elDoc.data()?.eligible !== false)));
     const hasReg = Boolean(regDoc?.exists());
     const hasAssignment = Boolean(assignmentDoc?.exists());
     const isActAsStudent = Boolean(state.impersonation && (state.impersonation.target?.type === 'student' || state.impersonation.target?.mssv === mssv));
@@ -247,7 +248,7 @@ async function checkStudentEligibilityAndRegistration(roundId) {
       }
       if (heroCard) heroCard.classList.remove('hidden');
       if (journeyCard) journeyCard.classList.remove('hidden');
-    } else if (allowPre || isSelfJoined) {
+    } else if (!isForceStopped && (allowPre || isSelfJoined)) {
       state.isEligible = 'pending';
       state.eligibilityState = 'pending';
       if (nonEligibleAlert) {

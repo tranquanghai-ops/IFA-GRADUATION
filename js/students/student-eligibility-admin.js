@@ -354,8 +354,11 @@ function renderAdminEligibleStudentsTable() {
       ? window.renderUserActivityBadge(s.studentId, { eligibleRecord: s })
       : '<span class="text-slate-400 text-xs">--</span>';
 
+    const isForceStopped = s.forceStopped === true;
     let eligibilityBadge = '<span class="badge badge-open">Đủ ĐK</span>';
-    if (s.joinMethod === 'link' || s.source === 'self_join_link' || s.eligible === false) {
+    if (isForceStopped) {
+      eligibilityBadge = `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300" title="${escapeHtml(s.forceStopReason || 'Admin buộc dừng tham gia đợt')}">⛔ Đã buộc dừng</span>`;
+    } else if (s.joinMethod === 'link' || s.source === 'self_join_link' || s.eligible === false) {
       const reg = status.registration;
       const decl = reg?.eligibilityDeclaration || s.eligibilityDeclaration;
       const adminRev = reg?.adminReview || s.adminReview;
@@ -372,8 +375,13 @@ function renderAdminEligibleStudentsTable() {
       }
     }
 
+    const rowBgClass = isForceStopped ? 'bg-rose-50/40 hover:bg-rose-50/70' : 'hover:bg-slate-50';
+    const forceStopActionBtn = isForceStopped
+      ? `<button type="button" onclick="reopenForceStoppedStudent('${s.studentId}')" class="text-emerald-600 hover:underline font-bold text-xs cursor-pointer">Mở lại</button>`
+      : `<button type="button" onclick="forceStopEligibleStudent('${s.studentId}')" class="text-amber-700 hover:underline font-bold text-xs cursor-pointer">Buộc dừng</button>`;
+
     return `
-    <tr class="hover:bg-slate-50 transition-colors">
+    <tr class="${rowBgClass} transition-colors">
       <td class="p-3 font-mono font-bold text-slate-900">${escapeHtml(s.studentId)}</td>
       <td class="p-3">
         <div class="font-bold text-slate-800">${s.isMissingInfo ? s.resolvedName : escapeHtml(s.resolvedName)}</div>
@@ -394,7 +402,8 @@ function renderAdminEligibleStudentsTable() {
           ${activityBadge}
         </button>
       </td>
-      <td class="p-3 text-right">
+      <td class="p-3 text-right whitespace-nowrap space-x-2">
+        ${forceStopActionBtn}
         <button type="button" onclick="deleteEligibleStudent('${s.studentId}')" class="text-rose-600 hover:underline font-bold text-xs cursor-pointer">Xóa</button>
       </td>
     </tr>
@@ -439,6 +448,131 @@ window.deleteEligibleStudent = async function(studentId) {
     }
   } catch (e) {
     showToast('Lỗi xóa: ' + e.message, 'error');
+  }
+};
+
+window.forceStopEligibleStudent = async function(studentId) {
+  const roundId = document.getElementById('admin-round-student-select')?.value || state.selectedRoundId;
+  if (!roundId) return;
+  const normalizedId = String(studentId || '').trim().toUpperCase();
+  const studentObj = (state.eligibleStudents || []).find(s => String(s.studentId || s.mssv || '').trim().toUpperCase() === normalizedId);
+  const displayName = studentObj?.resolvedName || studentObj?.fullName || studentObj?.name || normalizedId;
+
+  const confirmed = await showConfirm(
+    'Buộc dừng sinh viên',
+    `Buộc dừng sinh viên ${displayName} (${normalizedId}) khỏi đợt tốt nghiệp này? Dữ liệu lịch sử vẫn được giữ lại, nhưng sinh viên sẽ không còn đủ điều kiện đăng ký/nộp bài/báo cáo.`,
+    { confirmText: 'Buộc dừng', danger: true }
+  );
+  if (!confirmed) return;
+
+  try {
+    const actor = state.user?.email || 'admin';
+    const elRef = doc(db, 'graduationRounds', roundId, 'eligibleStudents', normalizedId);
+    await setDoc(elRef, {
+      studentId: normalizedId,
+      mssv: normalizedId,
+      eligible: false,
+      forceStopped: true,
+      forceStopReason: 'Admin buộc dừng tham gia đợt',
+      forceStoppedBy: actor,
+      forceStoppedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+
+    // Sync flag on registration if present without overwriting topic/preferences
+    try {
+      const regRef = doc(db, 'graduationRounds', roundId, 'registrations', normalizedId);
+      const regSnap = await getDoc(regRef);
+      if (regSnap && regSnap.exists()) {
+        await setDoc(regRef, {
+          eligibilityStatus: 'not_eligible',
+          forceStopped: true,
+          forceStoppedAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      }
+    } catch (regErr) {}
+
+    // Audit log
+    try {
+      await setDoc(doc(collection(db, 'graduationRounds', roundId, 'auditLogs')), {
+        action: 'FORCE_STOP_STUDENT',
+        studentId: normalizedId,
+        studentName: displayName,
+        actorEmail: actor,
+        reason: 'Admin buộc dừng tham gia đợt',
+        createdAt: serverTimestamp()
+      });
+    } catch (auditErr) {}
+
+    showToast(`✓ Đã buộc dừng sinh viên ${displayName} (${normalizedId}) khỏi đợt.`, 'success');
+    await loadAdminEligibleStudents(roundId);
+    await refreshRoundCardMetrics(roundId);
+    if (typeof loadSupervisorPortalData === 'function' && (state.selectedRoundId === roundId || state.activeRound?.id === roundId)) {
+      loadSupervisorPortalData(roundId);
+    }
+  } catch (e) {
+    showToast('Lỗi buộc dừng sinh viên: ' + (e?.message || e), 'error');
+  }
+};
+
+window.reopenForceStoppedStudent = async function(studentId) {
+  const roundId = document.getElementById('admin-round-student-select')?.value || state.selectedRoundId;
+  if (!roundId) return;
+  const normalizedId = String(studentId || '').trim().toUpperCase();
+  const studentObj = (state.eligibleStudents || []).find(s => String(s.studentId || s.mssv || '').trim().toUpperCase() === normalizedId);
+  const displayName = studentObj?.resolvedName || studentObj?.fullName || studentObj?.name || normalizedId;
+
+  const confirmed = await showConfirm(
+    'Mở lại cho sinh viên',
+    `Khôi phục trạng thái đủ điều kiện tham gia đợt cho sinh viên ${displayName} (${normalizedId})?`,
+    { confirmText: 'Mở lại' }
+  );
+  if (!confirmed) return;
+
+  try {
+    const actor = state.user?.email || 'admin';
+    const elRef = doc(db, 'graduationRounds', roundId, 'eligibleStudents', normalizedId);
+    await setDoc(elRef, {
+      studentId: normalizedId,
+      mssv: normalizedId,
+      eligible: true,
+      forceStopped: false,
+      reopenedBy: actor,
+      reopenedAt: serverTimestamp(),
+      updatedAt: serverTimestamp()
+    }, { merge: true });
+
+    try {
+      const regRef = doc(db, 'graduationRounds', roundId, 'registrations', normalizedId);
+      const regSnap = await getDoc(regRef);
+      if (regSnap && regSnap.exists()) {
+        await setDoc(regRef, {
+          eligibilityStatus: 'eligible',
+          forceStopped: false,
+          updatedAt: serverTimestamp()
+        }, { merge: true });
+      }
+    } catch (regErr) {}
+
+    try {
+      await setDoc(doc(collection(db, 'graduationRounds', roundId, 'auditLogs')), {
+        action: 'REOPEN_FORCE_STOPPED_STUDENT',
+        studentId: normalizedId,
+        studentName: displayName,
+        actorEmail: actor,
+        createdAt: serverTimestamp()
+      });
+    } catch (auditErr) {}
+
+    showToast(`✓ Đã mở lại quyền tham gia đợt cho sinh viên ${displayName} (${normalizedId}).`, 'success');
+    await loadAdminEligibleStudents(roundId);
+    await refreshRoundCardMetrics(roundId);
+    if (typeof loadSupervisorPortalData === 'function' && (state.selectedRoundId === roundId || state.activeRound?.id === roundId)) {
+      loadSupervisorPortalData(roundId);
+    }
+  } catch (e) {
+    showToast('Lỗi mở lại sinh viên: ' + (e?.message || e), 'error');
   }
 };
 
