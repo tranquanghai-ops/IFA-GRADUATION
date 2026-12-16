@@ -94,7 +94,14 @@
               <!-- Rendered dynamically with pill buttons -->
             </div>
 
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" onclick="exportCouncilStudentsExcel()" class="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer" title="Tải file Excel danh sách phân công Hội đồng mẫu để chỉnh sửa nhanh">
+                <span>📥 Tải Excel</span>
+              </button>
+              <button type="button" onclick="document.getElementById('council-students-excel-input')?.click()" class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer" title="Tải lên file Excel đã chỉnh sửa cột Hội đồng để cập nhật nhanh">
+                <span>📤 Upload Excel</span>
+              </button>
+              <input type="file" id="council-students-excel-input" accept=".xlsx,.xls" class="hidden" onchange="handleCouncilStudentsExcelUpload(event)">
               <input type="text" id="council-student-search" oninput="filterCouncilStudents()" placeholder="Tìm MSSV, họ tên, đề tài, GVHD..." class="px-3 py-1.5 border border-slate-300 rounded-xl text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500 w-52 sm:w-64">
             </div>
           </div>
@@ -105,7 +112,8 @@
           </div>
 
           <div class="bg-white rounded-xl border border-slate-200 overflow-hidden shadow-xs">
-            <table class="w-full text-left text-xs">
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs">
               <thead class="bg-slate-100 text-slate-600 font-bold uppercase border-b text-[11px]">
                 <tr>
                   <th class="p-3 w-20 text-center">STT / Thứ tự</th>
@@ -120,7 +128,8 @@
               <tbody id="council-students-tbody" class="divide-y divide-slate-100">
                 <!-- Rendered dynamically -->
               </tbody>
-            </table>
+              </table>
+            </div>
           </div>
         </div>
 

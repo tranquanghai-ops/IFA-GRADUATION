@@ -591,7 +591,7 @@ function renderCouncilStudentsTab(act) {
     const topic = (typeof window.getOfficialApprovedTopicTitle === 'function')
       ? window.getOfficialApprovedTopicTitle(s, s.topicTitle || '')
       : (s.topicTitle || '');
-    const supName = (typeof formatStudentSupervisorsForDisplay === 'function') ? formatStudentSupervisorsForDisplay(s) : (s.supervisorName || '');
+    const supName = getStudentSupervisorsPlainText(s);
     if (q && !sid.toLowerCase().includes(q) && !name.toLowerCase().includes(q) && !topic.toLowerCase().includes(q) && !supName.toLowerCase().includes(q)) {
       return false;
     }
@@ -650,9 +650,9 @@ function renderCouncilStudentsTab(act) {
     const assignedCouncilId = asgn?.councilId || '';
     const order = asgn?.order || (idx + 1);
     const status = asgn?.presentationStatus || 'waiting';
-    const supName = (typeof formatStudentSupervisorsForDisplay === 'function')
+    const supHtml = (typeof formatStudentSupervisorsForDisplay === 'function')
       ? formatStudentSupervisorsForDisplay(s)
-      : (s.supervisorName || '--');
+      : escapeHtml(s.supervisorName || '--');
 
     const councilOptions = '<option value="">-- Chưa phân công --</option>' + councils.map(c => {
       return `<option value="${c.id}" ${assignedCouncilId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`;
@@ -683,7 +683,7 @@ function renderCouncilStudentsTab(act) {
           <div class="font-bold text-slate-800 whitespace-nowrap">${escapeHtml(name)}</div>
           ${className && className !== '--' ? `<div class="text-[10px] text-slate-400 font-normal">Lớp: ${escapeHtml(className)}</div>` : ''}
         </td>
-        <td class="p-3 text-slate-700 text-xs min-w-[140px] whitespace-normal break-words">${escapeHtml(supName)}</td>
+        <td class="p-3 text-slate-700 text-xs min-w-[140px] whitespace-normal break-words">${supHtml}</td>
         <td class="p-3 max-w-xs truncate text-slate-700 min-w-[160px]" title="${escapeHtml(topic)}">${escapeHtml(topic)}</td>
         <td class="p-3">
           <select onchange="changeStudentCouncil('${sid}', this.value)" class="w-full min-w-[140px] p-2 border border-slate-300 rounded-xl text-xs font-bold ${assignedCouncilId ? 'bg-indigo-50/70 text-indigo-950 border-indigo-300' : 'bg-slate-50 text-slate-600'} focus:ring-2 focus:ring-indigo-500 focus:outline-none">
@@ -822,8 +822,8 @@ async function loadCouncilRoundStudents(roundId) {
 
     // 4. Enrich with Faculty master dataset (IFAA) and topic registrations
     const list = Array.from(studentMap.values()).map(s => {
-      const fac = (typeof window.getFacultyStudent === 'function') 
-        ? window.getFacultyStudent(s.mssv) 
+      const fac = (typeof window.getFacultyStudent === 'function')
+        ? window.getFacultyStudent(s.mssv)
         : ((typeof window.getFacultyStudentByMssv === 'function') ? window.getFacultyStudentByMssv(s.mssv) : null);
       const topicReg = targetRound?.topicRegistrations?.[s.mssv] || targetRound?.topicRegistrations?.[s.mssv.toLowerCase()];
       const resolvedName = s.fullName || s.studentName || fac?.fullName || fac?.name || s.name || s.mssv;
@@ -1644,4 +1644,368 @@ window.exportAdminRoundCouncilsExcel = function() {
   link.click();
   document.body.removeChild(link);
   showToast('✓ Đã xuất danh sách Hội đồng thành công!', 'success');
+};
+
+// ============================================================================
+// COUNCIL STUDENTS EXCEL EXPORT & UPLOAD (SAMPLE FORMAT: PHÂN CÔNG)
+// ============================================================================
+
+function getStudentSupervisorsPlainText(reg) {
+  if (!reg) return '';
+  const officials = (typeof getOfficialSupervisors === 'function')
+    ? getOfficialSupervisors(reg)
+    : (Array.isArray(reg.officialSupervisors) ? reg.officialSupervisors : []);
+  if (Array.isArray(officials) && officials.length > 0) {
+    const names = officials.map(s => s.supervisorName || s.name || '').filter(Boolean);
+    if (names.length > 0) return names.join(', ');
+  }
+  return reg.acceptedSupervisorName || reg.supervisorName || reg.finalSupervisorName || '';
+}
+
+function getStudentPrimarySupervisorEmail(reg) {
+  if (!reg) return '';
+  const officials = (typeof getOfficialSupervisors === 'function')
+    ? getOfficialSupervisors(reg)
+    : (Array.isArray(reg.officialSupervisors) ? reg.officialSupervisors : []);
+  if (Array.isArray(officials) && officials.length > 0) {
+    const primary = officials.find(s => s.role === 'primary') || officials[0];
+    if (primary?.supervisorEmail || primary?.email) {
+      return primary.supervisorEmail || primary.email;
+    }
+  }
+  return reg.acceptedSupervisorEmail || reg.supervisorEmail || '';
+}
+
+export function splitVietnameseFullName(fullName) {
+  const parts = String(fullName || '').trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return { lastMiddle: '', first: '' };
+  if (parts.length === 1) return { lastMiddle: '', first: parts[0] };
+  return {
+    lastMiddle: parts.slice(0, -1).join(' '),
+    first: parts[parts.length - 1]
+  };
+}
+
+function normalizeCouncilExcelToken(value) {
+  return String(value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+export function resolveCouncilByExcelValue(rawVal, councils = []) {
+  const trimmed = String(rawVal ?? '').trim();
+  const norm = normalizeCouncilExcelToken(trimmed);
+  if (!trimmed || trimmed === '--' || trimmed === '0' || norm === 'chuaphancong') {
+    return { matched: true, councilId: '' };
+  }
+
+  // 1. Exact ID / slug / normalized name match
+  const exact = councils.find(c =>
+    c.id === trimmed ||
+    c.slug === trimmed ||
+    normalizeCouncilExcelToken(c.name) === norm
+  );
+  if (exact) return { matched: true, councilId: exact.id };
+
+  // 2. Numeric index or "HĐ N" / "Hội đồng N"
+  const numMatch = norm.match(/^(?:hd|hoidong)?(\d+)$/);
+  if (numMatch) {
+    const num = parseInt(numMatch[1], 10);
+    const byNameNum = councils.find(c => {
+      const cn = normalizeCouncilExcelToken(c.name);
+      return cn === `hd${num}` || cn === `hoidong${num}` || cn.endsWith(String(num));
+    });
+    if (byNameNum) return { matched: true, councilId: byNameNum.id };
+    if (num >= 1 && num <= councils.length) {
+      return { matched: true, councilId: councils[num - 1].id };
+    }
+  }
+
+  return { matched: false, raw: trimmed };
+}
+
+export function buildCouncilStudentsExportRows(targetRound, act, roundStudents = []) {
+  const councils = act?.councils || [];
+  const assignments = act?.councilStudentAssignments || [];
+  const titleText = String(targetRound?.title || targetRound?.roundName || 'DANH SÁCH PHÂN CÔNG HỘI ĐỒNG').toUpperCase();
+  const headers = ['MSSV', 'SINH', 'VIÊN', 'MMH', 'N', 'MÔN HỌC', 'NG', 'ĐỀ TÀI DỰ KIẾN', 'GIẢNG VIÊN HƯỚNG DẪN', 'EMAIL GVHD', 'HỘI ĐỒNG'];
+
+  const councilNumberMap = new Map();
+  councils.forEach((c, idx) => {
+    const m = normalizeCouncilExcelToken(c.name).match(/(\d+)$/);
+    councilNumberMap.set(c.id, m ? Number(m[1]) : (idx + 1));
+  });
+
+  const sortedStudents = [...roundStudents].sort((a, b) => {
+    const sidA = String(a.mssv || a.studentId || '').trim().toUpperCase();
+    const sidB = String(b.mssv || b.studentId || '').trim().toUpperCase();
+    const asgnA = assignments.find(x => String(x.studentId || '').trim().toUpperCase() === sidA);
+    const asgnB = assignments.find(x => String(x.studentId || '').trim().toUpperCase() === sidB);
+    const cNumA = asgnA?.councilId ? (councilNumberMap.get(asgnA.councilId) ?? 998) : 999;
+    const cNumB = asgnB?.councilId ? (councilNumberMap.get(asgnB.councilId) ?? 998) : 999;
+    if (cNumA !== cNumB) return cNumA - cNumB;
+    const orderA = asgnA?.order != null ? asgnA.order : 9999;
+    const orderB = asgnB?.order != null ? asgnB.order : 9999;
+    if (orderA !== orderB) return orderA - orderB;
+    return sidA.localeCompare(sidB);
+  });
+
+  const dataRows = sortedStudents.map(s => {
+    const sid = String(s.mssv || s.studentId || '').trim().toUpperCase();
+    const fullName = s.fullName || s.studentName || '';
+    const { lastMiddle, first } = splitVietnameseFullName(fullName);
+    const mmh = s.courseCode || '';
+    const group = s.courseGroup || '';
+    const subjectName = s.courseName || s.projectType || '';
+    const major = s.majorCode || s.major || '';
+    const rawTopic = (typeof window !== 'undefined' && typeof window.getOfficialApprovedTopicTitle === 'function')
+      ? window.getOfficialApprovedTopicTitle(s, s.topicTitle || '')
+      : (s.topicTitle || '');
+    const topic = (rawTopic === '--' || rawTopic === 'Chưa đăng ký đề tài') ? '' : rawTopic;
+    const supText = getStudentSupervisorsPlainText(s);
+    const supEmail = getStudentPrimarySupervisorEmail(s);
+    const asgn = assignments.find(x => String(x.studentId || '').trim().toUpperCase() === sid);
+    const councilVal = asgn?.councilId ? (councilNumberMap.get(asgn.councilId) ?? '') : '';
+
+    return [sid, lastMiddle, first, mmh, group, subjectName, major, topic, supText, supEmail, councilVal];
+  });
+
+  return [
+    [titleText, '', '', '', '', '', '', '', '', '', ''],
+    headers,
+    ...dataRows
+  ];
+}
+
+export function parseCouncilStudentsExcelMatrix(aoa, councils = []) {
+  if (!Array.isArray(aoa) || aoa.length === 0) {
+    return { error: 'File Excel trống hoặc không có dữ liệu.', rows: [], unmatchedCouncils: [] };
+  }
+
+  let headerRowIdx = -1;
+  let mssvCol = -1;
+  let councilCol = -1;
+  let orderCol = -1;
+
+  for (let r = 0; r < Math.min(aoa.length, 15); r++) {
+    const row = Array.isArray(aoa[r]) ? aoa[r] : [];
+    const norms = row.map(cell => normalizeCouncilExcelToken(cell));
+    const foundMssv = norms.findIndex(n => ['mssv', 'masv', 'masinhvien', 'studentid'].includes(n));
+    const foundCouncil = norms.findIndex(n => ['hoidong', 'hoidongdanhgia', 'hd', 'council', 'phanhoidong'].includes(n));
+    if (foundMssv >= 0 && foundCouncil >= 0) {
+      headerRowIdx = r;
+      mssvCol = foundMssv;
+      councilCol = foundCouncil;
+      orderCol = norms.findIndex(n => ['stt', 'thutu', 'order', 'sttthutu'].includes(n));
+      break;
+    }
+  }
+
+  if (headerRowIdx < 0) {
+    return {
+      error: 'Không tìm thấy dòng tiêu đề hợp lệ (cần có cột "MSSV" và cột "HỘI ĐỒNG").',
+      rows: [],
+      unmatchedCouncils: []
+    };
+  }
+
+  const rows = [];
+  const unmatchedMap = new Map();
+  const seenMssv = new Set();
+
+  for (let r = headerRowIdx + 1; r < aoa.length; r++) {
+    const row = Array.isArray(aoa[r]) ? aoa[r] : [];
+    const mssv = String(row[mssvCol] ?? '').trim().toUpperCase();
+    if (!mssv || seenMssv.has(mssv)) continue;
+    seenMssv.add(mssv);
+
+    const rawCouncil = row[councilCol];
+    const resolved = resolveCouncilByExcelValue(rawCouncil, councils);
+    if (!resolved.matched) {
+      if (!unmatchedMap.has(resolved.raw)) unmatchedMap.set(resolved.raw, []);
+      unmatchedMap.get(resolved.raw).push(mssv);
+      continue;
+    }
+
+    const rawOrder = orderCol >= 0 ? parseInt(row[orderCol], 10) : NaN;
+    rows.push({
+      mssv,
+      councilId: resolved.councilId,
+      explicitOrder: Number.isInteger(rawOrder) && rawOrder > 0 ? rawOrder : null,
+      rowNumber: r + 1
+    });
+  }
+
+  return {
+    error: null,
+    rows,
+    unmatchedCouncils: Array.from(unmatchedMap.entries()).map(([value, students]) => ({ value, students }))
+  };
+}
+
+window.exportCouncilStudentsExcel = function() {
+  if (!window.XLSX) {
+    showToast('Thư viện Excel (XLSX) chưa sẵn sàng. Vui lòng thử lại.', 'error');
+    return;
+  }
+
+  const { roundId, activityId } = state.activeCouncilManagement || {};
+  const targetRound = (state.rounds || []).find(r => r.id === roundId);
+  const act = (targetRound?.activities || []).find(a => a.id === activityId);
+  if (!targetRound || !act) {
+    showToast('Không tìm thấy thông tin Mốc hoặc Đợt tốt nghiệp.', 'error');
+    return;
+  }
+
+  const roundStudents = getRoundAllStudents();
+  if (roundStudents.length === 0) {
+    showToast('Chưa có danh sách sinh viên trong đợt để xuất file.', 'warning');
+    return;
+  }
+
+  const aoa = buildCouncilStudentsExportRows(targetRound, act, roundStudents);
+  const wb = window.XLSX.utils.book_new();
+  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 10 } }];
+  ws['!cols'] = [
+    { wch: 12 }, // MSSV
+    { wch: 20 }, // SINH
+    { wch: 12 }, // VIÊN
+    { wch: 10 }, // MMH
+    { wch: 5 },  // N
+    { wch: 20 }, // MÔN HỌC
+    { wch: 14 }, // NG
+    { wch: 46 }, // ĐỀ TÀI DỰ KIẾN
+    { wch: 28 }, // GIẢNG VIÊN HƯỚNG DẪN
+    { wch: 30 }, // EMAIL GVHD
+    { wch: 12 }  // HỘI ĐỒNG
+  ];
+
+  window.XLSX.utils.book_append_sheet(wb, ws, 'PHÂN CÔNG');
+  const safeCode = String(targetRound.shortCode || targetRound.slug || 'dot').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const safeAct = String(act.slug || act.order || 'moc').replace(/[^a-zA-Z0-9_-]/g, '_');
+  window.XLSX.writeFile(wb, `PHAN_CONG_HOI_DONG_${safeCode}_${safeAct}.xlsx`);
+  showToast(`✓ Đã tải file Excel phân công Hội đồng (${roundStudents.length} sinh viên)!`, 'success');
+};
+
+window.handleCouncilStudentsExcelUpload = function(event) {
+  const file = event?.target?.files?.[0];
+  if (event?.target) event.target.value = '';
+  if (!file) return;
+
+  if (!window.XLSX) {
+    showToast('Thư viện Excel (XLSX) chưa sẵn sàng.', 'error');
+    return;
+  }
+
+  const { roundId, activityId } = state.activeCouncilManagement || {};
+  const targetRound = (state.rounds || []).find(r => r.id === roundId);
+  const act = (targetRound?.activities || []).find(a => a.id === activityId);
+  if (!targetRound || !act) {
+    showToast('Không tìm thấy thông tin Mốc hoặc Đợt tốt nghiệp.', 'error');
+    return;
+  }
+
+  const councils = act.councils || [];
+  if (councils.length === 0) {
+    showToast('Vui lòng tạo ít nhất 1 Hội đồng ở tab "Danh sách Hội đồng" trước khi upload phân công.', 'warning');
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = async (loadEvent) => {
+    try {
+      const workbook = window.XLSX.read(new Uint8Array(loadEvent.target.result), { type: 'array' });
+      const sheetName = workbook.SheetNames.find(n => normalizeCouncilExcelToken(n) === 'phancong') || workbook.SheetNames[0];
+      const worksheet = workbook.Sheets[sheetName];
+      const aoa = window.XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: '' });
+
+      const parsed = parseCouncilStudentsExcelMatrix(aoa, councils);
+      if (parsed.error) {
+        showToast(parsed.error, 'error', 5000);
+        return;
+      }
+
+      if (parsed.unmatchedCouncils.length > 0) {
+        const detail = parsed.unmatchedCouncils.map(u => `"${u.value}" (${u.students.length} SV)`).join(', ');
+        showToast(`Không khớp tên/số Hội đồng: ${detail}. Hiện mốc có ${councils.length} Hội đồng.`, 'error', 7000);
+        return;
+      }
+
+      if (parsed.rows.length === 0) {
+        showToast('Không tìm thấy dòng sinh viên hợp lệ nào trong file.', 'warning');
+        return;
+      }
+
+      const councilCounts = new Map();
+      councils.forEach(c => councilCounts.set(c.id, 0));
+      let unassignedCount = 0;
+      parsed.rows.forEach(r => {
+        if (r.councilId) {
+          councilCounts.set(r.councilId, (councilCounts.get(r.councilId) || 0) + 1);
+        } else {
+          unassignedCount++;
+        }
+      });
+
+      const summaryParts = councils.map(c => `${c.name}: ${councilCounts.get(c.id) || 0} SV`);
+      if (unassignedCount > 0) summaryParts.push(`Chưa phân: ${unassignedCount} SV`);
+
+      const confirmed = await showConfirm(
+        'Xác nhận cập nhật phân công Hội đồng từ Excel',
+        `Đã đọc ${parsed.rows.length} sinh viên (${summaryParts.join(' · ')}). Áp dụng danh sách này vào mốc "${act.title}"?`,
+        { confirmText: 'Áp dụng ngay' }
+      );
+      if (!confirmed) return;
+
+      const prevMap = new Map();
+      (act.councilStudentAssignments || []).forEach(a => {
+        const sid = String(a.studentId || '').trim().toUpperCase();
+        if (sid) prevMap.set(sid, a);
+      });
+
+      const uploadedSet = new Set(parsed.rows.map(r => r.mssv));
+      const nextAssignments = [];
+
+      // Keep existing assignments for students NOT included in the uploaded file
+      prevMap.forEach((a, sid) => {
+        if (!uploadedSet.has(sid) && a.councilId) {
+          nextAssignments.push({ ...a, studentId: sid });
+        }
+      });
+
+      // Apply uploaded rows
+      parsed.rows.forEach(r => {
+        if (!r.councilId) return;
+        const prev = prevMap.get(r.mssv);
+        const sameCouncil = prev && prev.councilId === r.councilId;
+        nextAssignments.push({
+          studentId: r.mssv,
+          councilId: r.councilId,
+          order: r.explicitOrder || 9999,
+          presentationStatus: sameCouncil ? (prev.presentationStatus || 'waiting') : 'waiting'
+        });
+      });
+
+      // Normalize sequential order 1..N per council
+      councils.forEach(c => {
+        const group = nextAssignments.filter(a => a.councilId === c.id);
+        group.sort((a, b) => (a.order || 9999) - (b.order || 9999));
+        group.forEach((a, idx) => { a.order = idx + 1; });
+      });
+
+      act.councilStudentAssignments = nextAssignments;
+      await persistActivityCouncilChanges(targetRound);
+      refreshCouncilModalViews();
+      showToast(`✓ Đã cập nhật phân công Hội đồng từ Excel (${summaryParts.join(', ')})!`, 'success', 5000);
+    } catch (err) {
+      console.error('Lỗi đọc file Excel phân công Hội đồng:', err);
+      showToast('Lỗi đọc file Excel: ' + (err?.message || err), 'error');
+    }
+  };
+  reader.readAsArrayBuffer(file);
 };
