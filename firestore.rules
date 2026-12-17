@@ -241,6 +241,8 @@ service cloud.firestore {
               (resource.data.keys().hasAll(['supervisorEmail']) && (resource.data.supervisorEmail == email() || resource.data.supervisorEmail.lower() == email().lower()))
               || (resource.data.keys().hasAll(['decidedBy']) && (resource.data.decidedBy == email() || resource.data.decidedBy.lower() == email().lower()))
               || (resource.data.keys().hasAll(['scorerEmail']) && (resource.data.scorerEmail == email() || resource.data.scorerEmail.lower() == email().lower()))
+              || (staff() && resource.data.keys().hasAll(['activityId', 'councilId'])
+                  && isCouncilMember(resource.data.activityId, resource.data.councilId, email()))
           ));
         allow create: if admin()
           || (signedIn()

@@ -560,10 +560,9 @@ function setupCouncilRealtimeSync(roundId, activityId, councilId) {
 
   const actorEmail = String(getEffectiveActor()?.email || '').toLowerCase().trim();
   const guestScoreOnly = !state.isAdmin && !actorEmail.endsWith('@tdtu.edu.vn');
-  const scoreQuery = query(
-    collection(db, 'graduationRounds', roundId, 'reviewDecisions'),
-    guestScoreOnly ? where('scorerEmail', '==', actorEmail) : where('councilId', '==', councilId)
-  );
+  const scoreQuery = guestScoreOnly
+    ? query(collection(db, 'graduationRounds', roundId, 'reviewDecisions'), where('scorerEmail', '==', actorEmail))
+    : query(collection(db, 'graduationRounds', roundId, 'reviewDecisions'), where('activityId', '==', activityId), where('councilId', '==', councilId));
   state.activeCouncilScoresUnsubscribe = onSnapshot(scoreQuery, (snap) => {
     snap.docs.forEach(scoreDoc => {
       const data = scoreDoc.data();
@@ -628,10 +627,9 @@ async function loadCouncilScores(roundId, activityId, councilId) {
   try {
     const actorEmail = String(getEffectiveActor()?.email || '').toLowerCase().trim();
     const guestScoreOnly = !state.isAdmin && !actorEmail.endsWith('@tdtu.edu.vn');
-    const q = query(
-      collection(db, 'graduationRounds', roundId, 'reviewDecisions'),
-      guestScoreOnly ? where('scorerEmail', '==', actorEmail) : where('councilId', '==', councilId)
-    );
+    const q = guestScoreOnly
+      ? query(collection(db, 'graduationRounds', roundId, 'reviewDecisions'), where('scorerEmail', '==', actorEmail))
+      : query(collection(db, 'graduationRounds', roundId, 'reviewDecisions'), where('activityId', '==', activityId), where('councilId', '==', councilId));
     const snap = await getDocs(q);
     if (snap && !snap.empty) {
       snap.docs.forEach(d => {

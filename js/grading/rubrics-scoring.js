@@ -61,7 +61,12 @@ function renderScoringSection() {
   const myScorerId = getActiveCouncilScorerId();
   const scoreKey = `${activityId}_${councilId}_${sid}_${myScorerId}`;
   const savedScore = state.councilScores?.[scoreKey];
-  if (savedScore?.status === 'completed') delete state.councilLocalDrafts?.[sid];
+  if (savedScore?.status === 'completed') {
+    delete state.councilLocalDrafts?.[sid];
+    clearCouncilDraftFromStorage(roundId, activityId, councilId, myScorerId, sid);
+  } else {
+    hydrateCouncilDraftFromStorage(roundId, activityId, councilId, myScorerId, sid, savedScore);
+  }
   const draft = state.councilLocalDrafts?.[sid];
 
   // Resolve current working values
@@ -282,11 +287,18 @@ function renderScoringSection() {
     `;
   }
 
+  const draftStatusBadge = isCompleted
+    ? ''
+    : (savedScore?.status === 'draft'
+      ? '<span id="cws-draft-sync-status" class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">✓ Đã lưu nháp lên hệ thống</span>'
+      : '<span id="cws-draft-sync-status" class="text-[11px] font-medium text-slate-400"></span>');
+
   container.innerHTML = `
-    <div class="flex items-center justify-between">
+    <div class="flex items-center justify-between gap-2 flex-wrap">
       <h3 class="font-black text-base text-slate-900 tracking-tight flex items-center gap-1.5">
         <span>📝</span> PHIẾU CHẤM ĐIỂM CỦA BẠN
       </h3>
+      ${draftStatusBadge}
     </div>
 
     ${inputHtml}
@@ -321,6 +333,187 @@ window.onSelectLetterScore = function(key) {
   renderScoringSection();
 };
 
+const _councilDraftTimers = new Map();
+
+function getCouncilDraftStorageKey(roundId, activityId, councilId, scorerId, sid) {
+  return `ifa_cws_draft_${roundId}_${activityId}_${councilId}_${scorerId}_${sid}`;
+}
+
+function clearCouncilDraftFromStorage(roundId, activityId, councilId, scorerId, sid) {
+  try {
+    if (typeof localStorage === 'undefined' || !roundId || !activityId || !councilId || !scorerId || !sid) return;
+    localStorage.removeItem(getCouncilDraftStorageKey(roundId, activityId, councilId, scorerId, sid));
+  } catch (e) {}
+}
+
+function persistCouncilDraftToStorage(sid) {
+  try {
+    if (typeof localStorage === 'undefined' || !sid) return;
+    const { roundId, activityId, councilId } = state.activeCouncilWorkspace || {};
+    const scorerId = getActiveCouncilScorerId();
+    if (!roundId || !activityId || !councilId || !scorerId) return;
+    const draft = state.councilLocalDrafts?.[sid];
+    if (!draft) return;
+    const payload = {
+      value: draft.value ?? '',
+      comment: draft.comment ?? '',
+      components: draft.components || {},
+      updatedAt: new Date().toISOString()
+    };
+    localStorage.setItem(getCouncilDraftStorageKey(roundId, activityId, councilId, scorerId, sid), JSON.stringify(payload));
+  } catch (e) {}
+}
+
+function hydrateCouncilDraftFromStorage(roundId, activityId, councilId, scorerId, sid, savedScore) {
+  try {
+    if (typeof localStorage === 'undefined' || !roundId || !activityId || !councilId || !scorerId || !sid) return;
+    if (state.councilLocalDrafts?.[sid]) return;
+    const raw = localStorage.getItem(getCouncilDraftStorageKey(roundId, activityId, councilId, scorerId, sid));
+    if (!raw) return;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return;
+    const localMs = parsed.updatedAt ? new Date(parsed.updatedAt).getTime() : 0;
+    const savedMs = savedScore?.updatedAt ? new Date(savedScore.updatedAt).getTime() : 0;
+    if (savedScore && savedMs >= localMs) {
+      localStorage.removeItem(getCouncilDraftStorageKey(roundId, activityId, councilId, scorerId, sid));
+      return;
+    }
+    state.councilLocalDrafts = state.councilLocalDrafts || {};
+    state.councilLocalDrafts[sid] = {
+      value: parsed.value ?? '',
+      comment: parsed.comment ?? '',
+      components: parsed.components || {}
+    };
+  } catch (e) {}
+}
+
+function setDraftSyncIndicator(text, tone = 'muted') {
+  const el = document.getElementById('cws-draft-sync-status');
+  if (!el) return;
+  if (!text) {
+    el.textContent = '';
+    el.className = 'text-[11px] font-medium text-slate-400';
+    return;
+  }
+  el.textContent = text;
+  if (tone === 'saving') {
+    el.className = 'text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full';
+  } else if (tone === 'saved') {
+    el.className = 'text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full';
+  } else {
+    el.className = 'text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full';
+  }
+}
+
+async function persistCouncilDraftToFirestore(sid) {
+  if (!sid) return;
+  if (state.impersonation) return;
+  const { roundId, activityId, councilId, auth } = state.activeCouncilWorkspace || {};
+  if (!roundId || !activityId || !councilId || auth?.canScore === false) return;
+
+  const targetRound = (state.rounds || []).find(r => r.id === roundId);
+  const act = (targetRound?.activities || []).find(a => a.id === activityId);
+  const council = (act?.councils || []).find(c => c.id === councilId);
+  if (!act || !council) return;
+  if (council.status === 'finalized' || council.status === 'completed') return;
+
+  const scorerId = getActiveCouncilScorerId();
+  const scoreKey = `${activityId}_${councilId}_${sid}_${scorerId}`;
+  const existing = state.councilScores?.[scoreKey] || {};
+  if (existing.status === 'completed') return;
+
+  const draft = state.councilLocalDrafts?.[sid];
+  if (!draft) return;
+
+  const mode = act.scoringConfig?.mode || 'numeric';
+  const rawVal = draft.value !== undefined ? draft.value : (existing.value ?? '');
+  const rawComment = draft.comment !== undefined ? draft.comment : (existing.comment ?? '');
+  const components = draft.components !== undefined ? draft.components : (existing.components || {});
+  const hasVal = rawVal !== '' && rawVal !== null && rawVal !== undefined;
+  const hasComp = Object.keys(components).length > 0;
+  const hasComment = String(rawComment || '').trim().length > 0;
+
+  if (!hasVal && !hasComp && !hasComment) return;
+
+  let value = hasVal ? ((mode === 'numeric' || mode === 'defense_rubric') ? parseFloat(rawVal) : String(rawVal)) : '';
+  if ((mode === 'numeric' || mode === 'defense_rubric') && hasVal && isNaN(value)) {
+    value = '';
+  }
+
+  let selectedLetterCode = null;
+  let selectedLetterNumericValue = null;
+  if (mode === 'letter' && value) {
+    const scale = normalizeLetterGradeOptions(act?.scoringConfig?.letterScale || DEFAULT_LETTER_GRADE_SCALE);
+    const matched = scale.find(opt => String(opt.key).trim().toUpperCase() === String(value).trim().toUpperCase());
+    if (matched) {
+      selectedLetterCode = matched.key;
+      selectedLetterNumericValue = Number(matched.numericValue);
+    }
+  }
+
+  const effectiveScorer = getEffectiveActor();
+  const scorerEmail = (effectiveScorer.email || '').toLowerCase().trim();
+  const scorerName = effectiveScorer.displayName || auth?.roleName || 'Thành viên Hội đồng';
+  const nowIso = new Date().toISOString();
+
+  const draftRecord = {
+    roundId,
+    activityId,
+    councilId,
+    studentId: sid,
+    scorerId,
+    scorerEmail,
+    scorerName,
+    decidedBy: scorerEmail,
+    supervisorEmail: scorerEmail,
+    slotKey: auth?.slotKey || 'admin',
+    role: auth?.role || 'member',
+    mode,
+    value,
+    ...(selectedLetterCode ? { selectedLetterCode } : {}),
+    ...(typeof selectedLetterNumericValue === 'number' ? { selectedLetterNumericValue, numericValue: selectedLetterNumericValue } : {}),
+    ...((mode === 'numeric' || mode === 'defense_rubric') && typeof value === 'number' ? { numericValue: value } : {}),
+    ...(mode === 'defense_rubric' ? { components } : {}),
+    comment: String(rawComment || '').trim(),
+    status: 'draft',
+    createdAt: existing.createdAt || nowIso,
+    updatedAt: nowIso,
+    completedAt: null
+  };
+
+  setDraftSyncIndicator('⏳ Đang lưu nháp...', 'saving');
+  try {
+    const decRef = doc(db, 'graduationRounds', roundId, 'reviewDecisions', scoreKey);
+    await setDoc(decRef, draftRecord, { merge: true });
+    state.councilScores = state.councilScores || {};
+    state.councilScores[scoreKey] = draftRecord;
+    clearCouncilDraftFromStorage(roundId, activityId, councilId, scorerId, sid);
+    setDraftSyncIndicator('✓ Đã lưu nháp lên hệ thống', 'saved');
+    renderCouncilStudentList();
+    renderScorersProgress();
+    if (typeof window.renderPostCouncilSection === 'function') {
+      window.renderPostCouncilSection();
+    }
+  } catch (err) {
+    console.warn('Auto-save council draft notice:', err?.code || err?.message || err);
+    setDraftSyncIndicator('⚠️ Đã lưu tạm trên máy (chờ đồng bộ)', 'error');
+  }
+}
+
+window.scheduleCouncilDraftAutoSave = function(sid) {
+  if (!sid) return;
+  persistCouncilDraftToStorage(sid);
+  setDraftSyncIndicator('⏳ Đang lưu nháp...', 'saving');
+  if (_councilDraftTimers.has(sid)) {
+    clearTimeout(_councilDraftTimers.get(sid));
+  }
+  const timer = setTimeout(() => {
+    _councilDraftTimers.delete(sid);
+    persistCouncilDraftToFirestore(sid);
+  }, 600);
+  _councilDraftTimers.set(sid, timer);
+};
+
 window.onScoreInputChange = function(val) {
   const sid = state.activeCouncilSelectedStudentId;
   if (!sid) return;
@@ -337,6 +530,7 @@ window.onScoreInputChange = function(val) {
   state.councilLocalDrafts[sid].value = val;
   window.updateCouncilRubricScoreFeedback?.();
   renderCouncilStudentList();
+  window.scheduleCouncilDraftAutoSave(sid);
 };
 
 window.onScoreCommentChange = function(comm) {
@@ -345,6 +539,7 @@ window.onScoreCommentChange = function(comm) {
   state.councilLocalDrafts = state.councilLocalDrafts || {};
   state.councilLocalDrafts[sid] = state.councilLocalDrafts[sid] || {};
   state.councilLocalDrafts[sid].comment = comm;
+  window.scheduleCouncilDraftAutoSave(sid);
 };
 
 // 11. SAVE & REOPEN SCORE (CONCURRENCY & PRIVACY)
@@ -514,6 +709,11 @@ window.saveCurrentScore = async function(isCompleted) {
   // Authoritative storage is now isolated in subcollection reviewDecisions to prevent public round data leaks.
   state.councilScores[scoreKey] = scoreRecord;
   delete state.councilLocalDrafts[sid];
+  clearCouncilDraftFromStorage(roundId, activityId, councilId, scorerId, sid);
+  if (_councilDraftTimers.has(sid)) {
+    clearTimeout(_councilDraftTimers.get(sid));
+    _councilDraftTimers.delete(sid);
+  }
 
   // Refresh Views
   renderCouncilStudentList();
@@ -751,8 +951,9 @@ function renderScorersProgress() {
   const council = (act?.councils || []).find(c => c.id === councilId);
   const sid = state.activeCouncilSelectedStudentId;
   const scoringEnabled = Boolean(act?.scoringConfig?.enabled !== false && (act?.councilEnabled || act?.scoringConfig?.enabled));
-  const isChairOrAdmin = Boolean(auth?.isAdmin || auth?.isChair);
-  if (!scoringEnabled || !sid || !council || !isChairOrAdmin) {
+  const isCouncilEnded = (council?.status === 'ended' || council?.status === 'finalized' || council?.status === 'completed');
+  const isChairAdminOrEndedSecretary = Boolean(auth?.isAdmin || auth?.isChair || (isCouncilEnded && auth?.isSecretary));
+  if (!scoringEnabled || !sid || !council || !isChairAdminOrEndedSecretary) {
     container.classList.add('hidden');
     return;
   }
@@ -789,10 +990,9 @@ function renderScorersProgress() {
 
     // PRIVACY CHECK (v2.0.0-beta.1):
     // Before 'ended': Only see score value if Admin or own score. Chair CANNOT see others.
-    // Once 'ended' or 'finalized': Chair sees all scores in their own council!
-    const isCouncilEnded = (council.status === 'ended' || council.status === 'finalized' || council.status === 'completed');
+    // Once 'ended' or 'finalized': Chair AND Secretary see all scores in their own council!
     const isOwnScore = (scorerId && (scorerId === myUserId || (assigned?.memberEmail && assigned.memberEmail.toLowerCase() === (getEffectiveActor().email || '').toLowerCase())));
-    const canSeeValue = (auth.isAdmin || isOwnScore || (isCouncilEnded && auth.isChair));
+    const canSeeValue = (auth.isAdmin || isOwnScore || (isCouncilEnded && (auth.isChair || auth.isSecretary)));
 
     let statusPill = '<span class="text-slate-400 font-mono text-xs">— Chưa chấm</span>';
     if (!memberCanScore) {
@@ -807,9 +1007,9 @@ function renderScorersProgress() {
       }
     } else if (score?.status === 'draft') {
       if (canSeeValue) {
-        statusPill = `<span class="badge bg-amber-100 text-amber-800 font-bold text-xs">● Lưu tạm (${score.value || '--'})</span>`;
+        statusPill = `<span class="badge bg-amber-100 text-amber-800 font-bold text-xs">● Có điểm nháp (${score.value !== '' && score.value !== undefined ? score.value : '--'})</span>`;
       } else {
-        statusPill = '<span class="badge bg-amber-100 text-amber-800 font-bold text-xs">● Đang chấm</span>';
+        statusPill = '<span class="badge bg-amber-100 text-amber-800 font-bold text-xs">● Có điểm nháp</span>';
       }
     }
 
