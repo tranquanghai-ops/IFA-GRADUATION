@@ -32,13 +32,40 @@ function formatPersonName(str) {
 }
 window.formatPersonName = formatPersonName;
 
+function resolveStudentCouncilForActivity(student, activity) {
+  const mssv = String(student?.studentId || student?.mssv || '').trim().toUpperCase();
+  const assignments = Array.isArray(activity?.councilStudentAssignments) ? activity.councilStudentAssignments : [];
+  const assign = mssv
+    ? assignments.find(a => String(a?.studentId || a?.mssv || '').trim().toUpperCase() === mssv)
+    : null;
+  const councils = Array.isArray(activity?.councils) ? activity.councils : [];
+  const council = assign?.councilId
+    ? councils.find(c => c && (c.id === assign.councilId || c.slug === assign.councilId))
+    : null;
+
+  const rawHoiDong = student?.councilCode
+    || student?.assignedCouncilName
+    || council?.code
+    || council?.name
+    || assign?.councilCode
+    || assign?.councilName
+    || student?.councilId
+    || assign?.councilId
+    || 'HD1';
+
+  const normalized = normalizeVietnameseNoDiacritics(rawHoiDong).replace(/[\s_]+/g, '').toUpperCase();
+  const hdMatch = normalized.match(/^(?:HOIDONG|HD)(\d+)$/);
+  const hoiDong = hdMatch ? `HD${hdMatch[1]}` : (normalized || 'HD1');
+  const presentationOrder = student?.presentationOrder || student?.stt || assign?.order || 1;
+  return { hoiDong, presentationOrder };
+}
+
 function generateExpectedFilename({ template, student, activity, round, fileTypeCategory, extension, mode }) {
   const tpl = template || '{HOI_DONG}_{MSSV}_{HO_TEN}';
   const mssv = (student?.studentId || student?.mssv || '12100314').trim().toUpperCase();
   const hoTen = formatPersonName(student?.studentName || student?.name || 'Nguyen Van A');
-  const rawHoiDong = student?.councilCode || student?.councilId || student?.assignedCouncilName || 'HD1';
-  const hoiDong = normalizeVietnameseNoDiacritics(rawHoiDong).replace(/\s+/g, '').toUpperCase() || 'HD1';
-  const stt = String(student?.presentationOrder || student?.stt || 1).padStart(2, '0');
+  const { hoiDong, presentationOrder } = resolveStudentCouncilForActivity(student, activity);
+  const stt = String(presentationOrder).padStart(2, '0');
   const loai = normalizeVietnameseNoDiacritics(fileTypeCategory || activity?.submissionConfig?.fileTypeCategory || 'THUYET_MINH');
   const actName = normalizeVietnameseNoDiacritics(activity?.title || 'ACTIVITY');
   const rName = normalizeVietnameseNoDiacritics(round?.title || round?.code || 'ROUND');
