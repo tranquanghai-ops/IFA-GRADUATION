@@ -33,10 +33,13 @@ test('=== COUNCIL DRAFT PERSISTENCE, CHAIR/SECRETARY VISIBILITY & PDF EXPORT ===
     assert.ok(defenseCode.includes('const canCalibrate = Boolean(isAdmin || isChair);'));
   });
 
-  await t.test('4. Chair, Secretary (when ended), and Admin have Excel export button and generator', () => {
+  await t.test('4. Chair, Secretary (when ended), Admin and Council Cards have Excel export button and list/score mode', () => {
+    const councilsCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'grading', 'councils-workspace.js'), 'utf8');
     assert.ok(defenseCode.includes('const showExcelExportBtn = Boolean(isAdmin || (isEndedOrFinalized && (isChair || isSecretary)));'));
     assert.ok(defenseCode.includes('onclick="exportCouncilScoresExcel()"'));
-    assert.ok(defenseCode.includes('window.exportCouncilScoresExcel = function()'));
+    assert.ok(defenseCode.includes('window.exportCouncilScoresExcel = function('));
+    assert.ok(defenseCode.includes('DANH SÁCH SINH VIÊN BÁO CÁO HỘI ĐỒNG'));
     assert.ok(defenseCode.includes('BẢNG TỔNG HỢP ĐIỂM ĐÁNH GIÁ HỘI ĐỒNG'));
+    assert.ok(councilsCode.includes('exportCouncilCardExcel('));
   });
 });

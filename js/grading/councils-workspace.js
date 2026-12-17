@@ -243,6 +243,9 @@ function renderCouncilCards(act) {
             <button type="button" onclick="copyCouncilLink('${act.slug}', '${c.slug || c.id}', '${c.id}')" class="text-slate-500 hover:text-indigo-600 font-semibold text-[11px] flex items-center gap-1" title="Sao chép link rút gọn đến Hội đồng này (?hd=...)">
               <span>🔗 Link HĐ</span>
             </button>
+            <button type="button" onclick="exportCouncilCardExcel('${state.activeCouncilManagement.roundId}', '${act.id}', '${c.id}')" class="text-emerald-700 hover:text-emerald-900 font-bold text-[11px] flex items-center gap-1 bg-emerald-50 hover:bg-emerald-100 px-2 py-0.5 rounded-md border border-emerald-200 transition-colors cursor-pointer" title="Tải Excel danh sách hoặc bảng điểm Hội đồng">
+              <span>📊 Excel</span>
+            </button>
             ${c.driveFolderUrl ? `
               <a href="${c.driveFolderUrl}" target="_blank" rel="noopener noreferrer" class="text-blue-600 hover:text-blue-800 font-semibold text-[11px] flex items-center gap-1 bg-blue-50 px-2 py-0.5 rounded-md border border-blue-200 shadow-2xs transition-colors" title="Mở thư mục Google Drive của Hội đồng">
                 <span>📁 Drive</span> ↗
@@ -1496,6 +1499,9 @@ window.filterAdminRoundCouncils = function(roundId = null) {
           <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-1.5">
               <button type="button" onclick="copyCouncilLink('${act.slug}', '${c.slug || c.id}', '${c.id}')" class="p-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-lg text-xs font-semibold" title="Sao chép link rút gọn đến Hội đồng này (?hd=...)">🔗</button>
+              <button type="button" onclick="exportCouncilCardExcel('${targetRoundId}', '${act.id}', '${c.id}')" class="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-bold border border-emerald-200 transition-colors flex items-center gap-1 cursor-pointer" title="Tải Excel danh sách sinh viên (nếu chưa chấm) hoặc bảng điểm Hội đồng (nếu đã chấm)">
+                <span>📊 Tải Excel</span>
+              </button>
               ${c.driveFolderUrl ? `
                 <a href="${c.driveFolderUrl}" target="_blank" rel="noopener noreferrer" class="px-2.5 py-1 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg text-xs font-bold border border-blue-200 transition-colors flex items-center gap-1" title="Mở Drive Hội đồng">
                   <span>📁 Drive</span>
@@ -1890,6 +1896,26 @@ window.exportCouncilStudentsExcel = function() {
   const safeAct = String(act.slug || act.order || 'moc').replace(/[^a-zA-Z0-9_-]/g, '_');
   window.XLSX.writeFile(wb, `PHAN_CONG_HOI_DONG_${safeCode}_${safeAct}.xlsx`);
   showToast(`✓ Đã tải file Excel phân công Hội đồng (${roundStudents.length} sinh viên)!`, 'success');
+};
+
+window.exportCouncilCardExcel = async function(roundId, activityId, councilId) {
+  if (!roundId || !activityId || !councilId) return;
+  try {
+    if (!state.councilStudentsByRound?.[roundId] || state.councilStudentsByRound[roundId].length === 0) {
+      await loadCouncilRoundStudents(roundId);
+    }
+    if (typeof window.loadCouncilScores === 'function') {
+      await window.loadCouncilScores(roundId, activityId, councilId);
+    }
+    if (typeof window.exportCouncilScoresExcel === 'function') {
+      window.exportCouncilScoresExcel(roundId, activityId, councilId);
+    } else {
+      showToast('Chức năng xuất Excel chưa sẵn sàng.', 'error');
+    }
+  } catch (err) {
+    console.error('Lỗi tải Excel Hội đồng:', err);
+    showToast('Lỗi tải Excel Hội đồng: ' + (err?.message || err), 'error');
+  }
 };
 
 window.handleCouncilStudentsExcelUpload = function(event) {

@@ -952,9 +952,15 @@ window.closeGuestPasscodeModal = function() {
   document.getElementById('modal-guest-passcode-entry')?.classList.add('hidden');
 };
 
-// Section 38: Export Council Scores Excel (Chair, Secretary, Admin)
-window.exportCouncilScoresExcel = function() {
-  const { roundId, activityId, councilId, auth } = state.activeCouncilWorkspace || {};
+// Section 38: Export Council Scores / Student List Excel (Chair, Secretary, Admin)
+window.exportCouncilScoresExcel = function(optRoundId = null, optActivityId = null, optCouncilId = null) {
+  const isCardInvocation = Boolean(optRoundId && optActivityId && optCouncilId);
+  const wsCtx = state.activeCouncilWorkspace || {};
+  const roundId = optRoundId || wsCtx.roundId;
+  const activityId = optActivityId || wsCtx.activityId;
+  const councilId = optCouncilId || wsCtx.councilId;
+  const auth = wsCtx.auth || {};
+
   const targetRound = (state.rounds || []).find(r => r.id === roundId);
   const act = (targetRound?.activities || []).find(a => a.id === activityId);
   const council = (act?.councils || []).find(c => c.id === councilId);
@@ -964,7 +970,7 @@ window.exportCouncilScoresExcel = function() {
   }
 
   const isEndedOrFinalized = (council.status === 'ended' || council.status === 'finalized' || council.status === 'completed');
-  if (!auth?.isAdmin && !(isEndedOrFinalized && (auth?.isChair || auth?.isSecretary))) {
+  if (!isCardInvocation && !auth?.isAdmin && !(isEndedOrFinalized && (auth?.isChair || auth?.isSecretary))) {
     showToast('Chỉ Chủ tịch, Thư ký (sau khi kết thúc hội đồng) hoặc Quản trị viên mới có quyền tải Excel điểm.', 'warning');
     return;
   }
@@ -985,22 +991,34 @@ window.exportCouncilScoresExcel = function() {
     return assigned && (assigned.canScore !== undefined ? assigned.canScore !== false : s.canScore !== false);
   });
 
-  const headers = [
-    'STT',
-    'MSSV',
-    'Họ và tên',
-    ...slots.map(s => {
-      const mName = membersBySlot[s.key]?.memberName || membersBySlot[s.key]?.name || '';
-      const label = s.label || s.name || s.key;
-      return mName ? `${label} (${mName})` : label;
-    }),
-    ...(mode === 'letter' ? ['Điểm chữ chính thức', 'Điểm quy đổi (tham khảo)'] : ['Điểm chính thức'])
-  ];
+  const roundStudents = Array.isArray(state.councilStudentsByRound?.[roundId])
+    ? state.councilStudentsByRound[roundId]
+    : (Array.isArray(targetRound.councilStudents) ? targetRound.councilStudents : []);
 
-  const dataRows = assignments.map((asgn, idx) => {
+  const resolveStudentDetails = (sid) => {
+    const upperSid = String(sid || '').trim().toUpperCase();
+    const fromRound = roundStudents.find(s => String(s.mssv || s.studentId || '').trim().toUpperCase() === upperSid);
+    const fromLookup = (typeof findStudentInRound === 'function') ? findStudentInRound(sid) : null;
+    const sObj = fromRound || fromLookup || {};
+    const name = sObj.fullName || sObj.studentName || sObj.name || sid;
+    const className = sObj.className || sObj.studentClass || sObj.currentClass || '--';
+    const officials = (typeof window.getOfficialSupervisors === 'function')
+      ? window.getOfficialSupervisors(sObj)
+      : (Array.isArray(sObj.officialSupervisors) ? sObj.officialSupervisors : []);
+    const supNames = (Array.isArray(officials) && officials.length > 0)
+      ? officials.map(o => o.supervisorName || o.name || '').filter(Boolean).join(', ')
+      : (sObj.acceptedSupervisorName || sObj.supervisorName || sObj.finalSupervisorName || '--');
+    const rawTopic = (typeof window.getOfficialApprovedTopicTitle === 'function')
+      ? window.getOfficialApprovedTopicTitle(sObj, sObj.topicTitle || '')
+      : (sObj.topicTitle || '');
+    const topic = (rawTopic && rawTopic !== '--' && rawTopic !== 'Chưa đăng ký đề tài') ? rawTopic : '--';
+    return { name, className, supNames: supNames || '--', topic };
+  };
+
+  let hasAnyScore = false;
+  const studentRowsMeta = assignments.map((asgn, idx) => {
     const sid = asgn.studentId;
-    const sObj = findStudentInRound(sid);
-    const sName = sObj?.fullName || sObj?.studentName || sid;
+    const details = resolveStudentDetails(sid);
     const official = getOfficialDefenseScore(sid, council, act, targetRound);
 
     const memberCells = slots.map(s => {
@@ -1035,8 +1053,10 @@ window.exportCouncilScoresExcel = function() {
       if (!score) return '';
       if (score.status === 'draft') {
         const v = (score.value !== '' && score.value !== undefined) ? score.value : '--';
+        if (v !== '--') hasAnyScore = true;
         return `${v} (nháp)`;
       }
+      hasAnyScore = true;
       const isGuest = (s.type === 'guest');
       const isIncluded = isGuest ? (council.guestInclusion?.[sid]?.[s.key] !== false) : true;
       if (isGuest && !isIncluded) return `${score.value} (Bỏ)`;
@@ -1047,18 +1067,42 @@ window.exportCouncilScoresExcel = function() {
       ? [official.letterGrade || '--', official.formattedNumericScore || '--']
       : [official.formattedScore || '--'];
 
-    return [
-      asgn.order || (idx + 1),
-      String(sid),
-      String(sName),
-      ...memberCells,
-      ...summaryCells
-    ];
+    return {
+      order: asgn.order || (idx + 1),
+      sid: String(sid),
+      details,
+      memberCells,
+      summaryCells
+    };
   });
 
+  const baseHeaders = ['STT', 'MSSV', 'Họ và tên', 'Lớp', 'GV hướng dẫn', 'Tên đề tài'];
+  const scoreHeaders = hasAnyScore
+    ? [
+      ...slots.map(s => {
+        const mName = membersBySlot[s.key]?.memberName || membersBySlot[s.key]?.name || '';
+        const label = s.label || s.name || s.key;
+        return mName ? `${label} (${mName})` : label;
+      }),
+      ...(mode === 'letter' ? ['Điểm chữ chính thức', 'Điểm quy đổi (tham khảo)'] : ['Điểm tổng kết'])
+    ]
+    : [];
+
+  const headers = [...baseHeaders, ...scoreHeaders];
+  const dataRows = studentRowsMeta.map(r => [
+    r.order,
+    r.sid,
+    r.details.name,
+    r.details.className,
+    r.details.supNames,
+    r.details.topic,
+    ...(hasAnyScore ? [...r.memberCells, ...r.summaryCells] : [])
+  ]);
+
+  const titlePrefix = hasAnyScore ? 'BẢNG TỔNG HỢP ĐIỂM ĐÁNH GIÁ HỘI ĐỒNG' : 'DANH SÁCH SINH VIÊN BÁO CÁO HỘI ĐỒNG';
   const metaLine = `Hội đồng: ${council.name || ''} | Phòng: ${council.room || '--'} | Ngày: ${council.date || '--'} (${council.startTime || '--'} - ${council.endTime || '--'})`;
   const aoa = [
-    [`BẢNG TỔNG HỢP ĐIỂM ĐÁNH GIÁ HỘI ĐỒNG — ${targetRound.title || ''} — ${act.title || ''}`],
+    [`${titlePrefix} — ${targetRound.title || ''} — ${act.title || ''}`],
     [metaLine],
     [],
     headers,
@@ -1075,16 +1119,23 @@ window.exportCouncilScoresExcel = function() {
   ws['!cols'] = [
     { wch: 6 },
     { wch: 12 },
+    { wch: 24 },
+    { wch: 12 },
     { wch: 26 },
-    ...slots.map(() => ({ wch: 22 })),
-    ...(mode === 'letter' ? [{ wch: 18 }, { wch: 22 }] : [{ wch: 16 }])
+    { wch: 42 },
+    ...(hasAnyScore ? [...slots.map(() => ({ wch: 22 })), ...(mode === 'letter' ? [{ wch: 18 }, { wch: 22 }] : [{ wch: 16 }])] : [])
   ];
 
-  window.XLSX.utils.book_append_sheet(wb, ws, 'BANG_DIEM_HOI_DONG');
+  const sheetName = hasAnyScore ? 'BANG_DIEM_HOI_DONG' : 'DANH_SACH_SV_HD';
+  const filePrefix = hasAnyScore ? 'Bang_diem' : 'Danh_sach';
+  window.XLSX.utils.book_append_sheet(wb, ws, sheetName);
   const safeCouncil = String(council.name || councilId).replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeAct = String(act.slug || act.order || 'moc').replace(/[^a-zA-Z0-9_-]/g, '_');
-  window.XLSX.writeFile(wb, `Bang_diem_${safeCouncil}_${safeAct}.xlsx`);
-  showToast('✓ Đã xuất file Excel bảng điểm Hội đồng!', 'success');
+  window.XLSX.writeFile(wb, `${filePrefix}_${safeCouncil}_${safeAct}.xlsx`);
+  showToast(
+    hasAnyScore ? '✓ Đã xuất file Excel bảng điểm Hội đồng!' : '✓ Đã xuất file Excel danh sách sinh viên Hội đồng!',
+    'success'
+  );
 };
 
 // --- SUBMODULE WINDOW BRIDGE ---
