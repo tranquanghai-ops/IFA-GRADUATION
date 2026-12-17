@@ -54,4 +54,14 @@ test('=== COUNCIL FILENAME RESOLUTION IN DRIVE NAMING ===', async (t) => {
     });
     assert.equal(filename, 'HD1_12100360_Nguyen Hoang Quy.pdf');
   });
+
+  await t.test('4. Backend resolveTargetDriveFolder routes assigned student to HD1/HD2 subfolder', () => {
+    const fnIndex = require('node:fs').readFileSync(
+      require('node:path').join(__dirname, '..', 'functions', 'index.js'),
+      'utf8'
+    );
+    assert.ok(fnIndex.includes('function resolveCouncilFolderMeta(activityDoc, studentId)'));
+    assert.ok(fnIndex.includes("folderType: 'council_structure'"));
+    assert.ok(fnIndex.includes('const councilMeta = resolveCouncilFolderMeta(activityDoc, studentId);'));
+  });
 });

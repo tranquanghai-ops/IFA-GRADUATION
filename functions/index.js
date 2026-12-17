@@ -122,11 +122,37 @@ async function healthHandler(req, res) {
  * FAIL-CLOSED: Rejects with DRIVE_ROOT_NOT_CONFIGURED if no root is configured.
  * Never falls back to TSNN or hardcoded/secret folders.
  */
+function resolveCouncilFolderMeta(activityDoc, studentId) {
+  const sid = String(studentId || '').trim().toUpperCase();
+  if (!sid || !activityDoc) return null;
+  const assignments = Array.isArray(activityDoc.councilStudentAssignments) ? activityDoc.councilStudentAssignments : [];
+  const assign = assignments.find(a => String(a?.studentId || a?.mssv || '').trim().toUpperCase() === sid);
+  if (!assign || !assign.councilId) return null;
+
+  const councils = Array.isArray(activityDoc.councils) ? activityDoc.councils : [];
+  const council = councils.find(c => c && (c.id === assign.councilId || c.slug === assign.councilId));
+  const rawName = council?.code || council?.name || assign.councilCode || assign.councilName || assign.councilId;
+  const ascii = String(rawName || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[đĐ]/g, 'd')
+    .replace(/[\s_]+/g, '')
+    .toUpperCase();
+  const hdMatch = ascii.match(/^(?:HOIDONG|HD)(\d+)$/);
+  const folderName = hdMatch ? `HD${hdMatch[1]}` : (ascii || 'HD1');
+
+  return {
+    folderName,
+    driveFolderId: council?.driveFolderId || null,
+  };
+}
+
 async function resolveTargetDriveFolder({ roundDoc, activityDoc, studentId, serverToken }) {
   const roundId = roundDoc.id || roundDoc._id;
   const systemDriveConfig = await getGraduationDriveConfig(serverToken);
   const configuredRootFolderId = (systemDriveConfig?.graduationRootFolderId || '').trim();
   const rootFolderId = configuredRootFolderId || roundDoc.driveRootFolderId || roundDoc.driveFolderId;
+  const councilMeta = resolveCouncilFolderMeta(activityDoc, studentId);
 
   if (!rootFolderId) {
     const err = new Error('DRIVE_ROOT_NOT_CONFIGURED: Root Google Drive folder has not been configured in Admin Settings. Please contact system administrator.');
@@ -135,8 +161,22 @@ async function resolveTargetDriveFolder({ roundDoc, activityDoc, studentId, serv
   }
 
   // If activity already has a specifically configured driveFolderId, respect it
-  if (activityDoc.submissionConfig?.driveFolderId || activityDoc.driveFolderId) {
-    return activityDoc.submissionConfig?.driveFolderId || activityDoc.driveFolderId;
+  // and place assigned students inside their council subfolder (e.g. HD1, HD2).
+  const explicitActFolderId = activityDoc.submissionConfig?.driveFolderId || activityDoc.driveFolderId;
+  if (explicitActFolderId) {
+    if (councilMeta?.driveFolderId) {
+      return councilMeta.driveFolderId;
+    }
+    if (councilMeta?.folderName) {
+      const councilFolder = await getOrCreateDriveChildFolder({
+        parentFolderId: explicitActFolderId,
+        folderName: councilMeta.folderName,
+        folderType: 'council_structure',
+        roundId,
+      });
+      return councilFolder.folderId;
+    }
+    return explicitActFolderId;
   }
 
   let parentFolderId = rootFolderId;
@@ -162,6 +202,19 @@ async function resolveTargetDriveFolder({ roundDoc, activityDoc, studentId, serv
     roundId,
   });
   parentFolderId = actFolder.folderId;
+
+  // 2b. Council subfolder (HD1, HD2...) when student is assigned to a council
+  if (councilMeta?.driveFolderId) {
+    parentFolderId = councilMeta.driveFolderId;
+  } else if (councilMeta?.folderName) {
+    const councilFolder = await getOrCreateDriveChildFolder({
+      parentFolderId,
+      folderName: councilMeta.folderName,
+      folderType: 'council_structure',
+      roundId,
+    });
+    parentFolderId = councilFolder.folderId;
+  }
 
   // 3. Student folder
   let studentName = '';
