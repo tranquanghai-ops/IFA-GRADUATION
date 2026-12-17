@@ -41,5 +41,6 @@ test('=== COUNCIL DRAFT PERSISTENCE, CHAIR/SECRETARY VISIBILITY & PDF EXPORT ===
     assert.ok(defenseCode.includes('DANH SÁCH SINH VIÊN BÁO CÁO HỘI ĐỒNG'));
     assert.ok(defenseCode.includes('BẢNG TỔNG HỢP ĐIỂM ĐÁNH GIÁ HỘI ĐỒNG'));
     assert.ok(councilsCode.includes('exportCouncilCardExcel('));
+    assert.ok(workspaceCode.includes('async function loadCouncilScores(roundId, activityId, councilId) {\n  state.councilScores = state.councilScores || {};') || workspaceCode.includes('async function loadCouncilScores(roundId, activityId, councilId) {\r\n  state.councilScores = state.councilScores || {};'));
   });
 });

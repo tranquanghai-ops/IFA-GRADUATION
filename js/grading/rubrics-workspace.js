@@ -618,9 +618,10 @@ function setupCouncilRealtimeSync(roundId, activityId, councilId) {
 }
 
 async function loadCouncilScores(roundId, activityId, councilId) {
+  state.councilScores = state.councilScores || {};
   const targetRound = (state.rounds || []).find(r => r.id === roundId);
   if (targetRound?.councilScores) {
-    state.councilScores = { ...(state.councilScores || {}), ...targetRound.councilScores };
+    state.councilScores = { ...state.councilScores, ...targetRound.councilScores };
   }
 
   // Best effort query subcollection reviewDecisions
@@ -634,13 +635,14 @@ async function loadCouncilScores(roundId, activityId, councilId) {
     if (snap && !snap.empty) {
       snap.docs.forEach(d => {
         const data = d.data();
-        if (data.activityId !== activityId || data.councilId !== councilId || !data.studentId || !data.scorerId) return;
-        const k = `${data.activityId}_${data.councilId}_${data.studentId}_${data.scorerId}`;
+        if (!data || data.activityId !== activityId || data.councilId !== councilId || !data.studentId) return;
+        const resolvedScorer = data.scorerId || data.scorerEmail || data.decidedBy || d.id;
+        const k = `${data.activityId}_${data.councilId}_${data.studentId}_${resolvedScorer}`;
         state.councilScores[k] = data;
       });
     }
   } catch (e) {
-    // Graceful fallback to nested or memory
+    console.warn('[loadCouncilScores] Query error:', e?.message || e);
   }
 }
 
