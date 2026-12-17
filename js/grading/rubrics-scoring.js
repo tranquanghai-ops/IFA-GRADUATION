@@ -287,18 +287,11 @@ function renderScoringSection() {
     `;
   }
 
-  const draftStatusBadge = isCompleted
-    ? ''
-    : (savedScore?.status === 'draft'
-      ? '<span id="cws-draft-sync-status" class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">✓ Đã lưu nháp lên hệ thống</span>'
-      : '<span id="cws-draft-sync-status" class="text-[11px] font-medium text-slate-400"></span>');
-
   container.innerHTML = `
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <h3 class="font-black text-base text-slate-900 tracking-tight flex items-center gap-1.5">
         <span>📝</span> PHIẾU CHẤM ĐIỂM CỦA BẠN
       </h3>
-      ${draftStatusBadge}
     </div>
 
     ${inputHtml}
@@ -387,22 +380,8 @@ function hydrateCouncilDraftFromStorage(roundId, activityId, councilId, scorerId
   } catch (e) {}
 }
 
-function setDraftSyncIndicator(text, tone = 'muted') {
-  const el = document.getElementById('cws-draft-sync-status');
-  if (!el) return;
-  if (!text) {
-    el.textContent = '';
-    el.className = 'text-[11px] font-medium text-slate-400';
-    return;
-  }
-  el.textContent = text;
-  if (tone === 'saving') {
-    el.className = 'text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full';
-  } else if (tone === 'saved') {
-    el.className = 'text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full';
-  } else {
-    el.className = 'text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-full';
-  }
+function setDraftSyncIndicator() {
+  // Silent background auto-save: no UI banner/toast clutter.
 }
 
 async function persistCouncilDraftToFirestore(sid) {

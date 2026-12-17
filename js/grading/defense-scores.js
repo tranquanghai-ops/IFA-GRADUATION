@@ -627,8 +627,8 @@ window.renderPostCouncilSection = function() {
     ? '⚖️ Bảng Hiệu chỉnh & Tính điểm Bảo vệ Chính thức (Chủ tịch / Quản trị viên)'
     : '📋 Bảng Tổng hợp Điểm Bảo vệ Hội đồng (Thư ký)';
   let boardSubtitle = canCalibrate
-    ? 'Chủ tịch có quyền hiệu chỉnh điểm, quyết định LẤY / BỎ điểm Khách mời và tải PDF bảng điểm.'
-    : 'Thư ký xem bảng tổng hợp điểm các thành viên và tải PDF bảng điểm sau khi kết thúc hội đồng.';
+    ? 'Chủ tịch có quyền hiệu chỉnh điểm, quyết định LẤY / BỎ điểm Khách mời và tải Excel bảng điểm.'
+    : 'Thư ký xem bảng tổng hợp điểm các thành viên và tải Excel bảng điểm sau khi kết thúc hội đồng.';
   let badgeText = council.status === 'finalized' ? 'Đã chốt điểm' : 'Sẵn sàng chốt';
   let badgeClass = 'bg-amber-200 text-amber-900';
 
@@ -647,7 +647,7 @@ window.renderPostCouncilSection = function() {
   }
 
   const finalHeaderTitle = isEndedOrFinalized ? 'ĐIỂM CHÍNH THỨC' : (isAdmin ? 'TỔNG HỢP LIVE' : 'TIẾN ĐỘ CHẤM');
-  const showPdfExportBtn = Boolean(isAdmin || (isEndedOrFinalized && (isChair || isSecretary)));
+  const showExcelExportBtn = Boolean(isAdmin || (isEndedOrFinalized && (isChair || isSecretary)));
 
   container.innerHTML = `
     <div class="flex items-center justify-between flex-wrap gap-2">
@@ -658,9 +658,9 @@ window.renderPostCouncilSection = function() {
         <p class="text-[11px] text-amber-800 mt-0.5">${boardSubtitle}</p>
       </div>
       <div class="flex items-center gap-2">
-        ${showPdfExportBtn ? `
-          <button type="button" onclick="exportCouncilScoresPdf()" class="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer" title="Tải file PDF bảng điểm Hội đồng">
-            <span>📄 Tải PDF điểm</span>
+        ${showExcelExportBtn ? `
+          <button type="button" onclick="exportCouncilScoresExcel()" class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer" title="Tải file Excel bảng điểm Hội đồng">
+            <span>📊 Tải Excel điểm</span>
           </button>
         ` : ''}
         <span class="badge ${badgeClass} font-bold text-[10px]">${badgeText}</span>
@@ -952,33 +952,26 @@ window.closeGuestPasscodeModal = function() {
   document.getElementById('modal-guest-passcode-entry')?.classList.add('hidden');
 };
 
-// Section 38: Export Council Scores PDF (Chair, Secretary, Admin)
-window.exportCouncilScoresPdf = async function() {
+// Section 38: Export Council Scores Excel (Chair, Secretary, Admin)
+window.exportCouncilScoresExcel = function() {
   const { roundId, activityId, councilId, auth } = state.activeCouncilWorkspace || {};
   const targetRound = (state.rounds || []).find(r => r.id === roundId);
   const act = (targetRound?.activities || []).find(a => a.id === activityId);
   const council = (act?.councils || []).find(c => c.id === councilId);
   if (!targetRound || !act || !council) {
-    showToast('Không tìm thấy thông tin Hội đồng để xuất PDF.', 'error');
+    showToast('Không tìm thấy thông tin Hội đồng để xuất Excel.', 'error');
     return;
   }
 
   const isEndedOrFinalized = (council.status === 'ended' || council.status === 'finalized' || council.status === 'completed');
   if (!auth?.isAdmin && !(isEndedOrFinalized && (auth?.isChair || auth?.isSecretary))) {
-    showToast('Chỉ Chủ tịch, Thư ký (sau khi kết thúc hội đồng) hoặc Quản trị viên mới có quyền tải PDF điểm.', 'warning');
+    showToast('Chỉ Chủ tịch, Thư ký (sau khi kết thúc hội đồng) hoặc Quản trị viên mới có quyền tải Excel điểm.', 'warning');
     return;
   }
 
-  if (!window.pdfMake) {
-    showToast('Thư viện tạo PDF chưa sẵn sàng. Vui lòng thử lại sau giây lát.', 'error');
+  if (!window.XLSX) {
+    showToast('Thư viện xuất Excel (XLSX) chưa sẵn sàng. Vui lòng thử lại.', 'error');
     return;
-  }
-
-  let useTimesFont = false;
-  if (typeof window.ensureTimesFontLoaded === 'function') {
-    useTimesFont = await window.ensureTimesFontLoaded();
-  } else if (window.pdfMake?.fonts?.Times && window.pdfMake?.vfs?.['times-regular.ttf']) {
-    useTimesFont = true;
   }
 
   const mode = act.scoringConfig?.mode || 'numeric';
@@ -992,19 +985,19 @@ window.exportCouncilScoresPdf = async function() {
     return assigned && (assigned.canScore !== undefined ? assigned.canScore !== false : s.canScore !== false);
   });
 
-  const headerRow = [
-    { text: 'STT', style: 'th', alignment: 'center' },
-    { text: 'MSSV', style: 'th', alignment: 'center' },
-    { text: 'Họ và tên', style: 'th' },
+  const headers = [
+    'STT',
+    'MSSV',
+    'Họ và tên',
     ...slots.map(s => {
       const mName = membersBySlot[s.key]?.memberName || membersBySlot[s.key]?.name || '';
       const label = s.label || s.name || s.key;
-      return { text: `${label}\n(${mName})`, style: 'th', alignment: 'center' };
+      return mName ? `${label} (${mName})` : label;
     }),
-    { text: 'Điểm chính thức', style: 'th', alignment: 'center' }
+    ...(mode === 'letter' ? ['Điểm chữ chính thức', 'Điểm quy đổi (tham khảo)'] : ['Điểm chính thức'])
   ];
 
-  const bodyRows = assignments.map((asgn, idx) => {
+  const dataRows = assignments.map((asgn, idx) => {
     const sid = asgn.studentId;
     const sObj = findStudentInRound(sid);
     const sName = sObj?.fullName || sObj?.studentName || sid;
@@ -1039,106 +1032,59 @@ window.exportCouncilScoresPdf = async function() {
         ) || null;
       }
 
-      if (!score) return { text: '--', style: 'td', alignment: 'center' };
+      if (!score) return '';
       if (score.status === 'draft') {
         const v = (score.value !== '' && score.value !== undefined) ? score.value : '--';
-        return { text: `${v} (nháp)`, style: 'td', alignment: 'center', color: '#b45309' };
+        return `${v} (nháp)`;
       }
       const isGuest = (s.type === 'guest');
       const isIncluded = isGuest ? (council.guestInclusion?.[sid]?.[s.key] !== false) : true;
-      return {
-        text: isGuest && !isIncluded ? `${score.value} (Bỏ)` : String(score.value ?? '--'),
-        style: 'td',
-        alignment: 'center',
-        decoration: isGuest && !isIncluded ? 'lineThrough' : undefined
-      };
+      if (isGuest && !isIncluded) return `${score.value} (Bỏ)`;
+      return score.value ?? '';
     });
 
-    const summaryText = mode === 'letter'
-      ? (official.letterGrade ? `${official.letterGrade} (${official.formattedNumericScore}đ)` : '--')
-      : (official.formattedScore || '--');
+    const summaryCells = mode === 'letter'
+      ? [official.letterGrade || '--', official.formattedNumericScore || '--']
+      : [official.formattedScore || '--'];
 
     return [
-      { text: String(asgn.order || idx + 1), style: 'td', alignment: 'center' },
-      { text: String(sid), style: 'td', alignment: 'center', bold: true },
-      { text: String(sName), style: 'td', bold: true },
+      asgn.order || (idx + 1),
+      String(sid),
+      String(sName),
       ...memberCells,
-      { text: String(summaryText), style: 'td', alignment: 'center', bold: true }
+      ...summaryCells
     ];
   });
 
-  const colWidths = ['auto', 'auto', '*', ...slots.map(() => 'auto'), 'auto'];
-  const chairName = Object.values(membersBySlot).find(m => m && (String(m.role || '').toLowerCase().includes('chủ tịch') || m.slotKey === 'chair'))?.memberName || '';
-  const secName = Object.values(membersBySlot).find(m => m && (String(m.role || '').toLowerCase().includes('thư ký') || m.slotKey === 'secretary'))?.memberName || '';
-  const nowStr = new Date().toLocaleDateString('vi-VN');
+  const metaLine = `Hội đồng: ${council.name || ''} | Phòng: ${council.room || '--'} | Ngày: ${council.date || '--'} (${council.startTime || '--'} - ${council.endTime || '--'})`;
+  const aoa = [
+    [`BẢNG TỔNG HỢP ĐIỂM ĐÁNH GIÁ HỘI ĐỒNG — ${targetRound.title || ''} — ${act.title || ''}`],
+    [metaLine],
+    [],
+    headers,
+    ...dataRows
+  ];
 
-  const docDefinition = {
-    pageSize: 'A4',
-    pageOrientation: 'landscape',
-    pageMargins: [28, 28, 28, 28],
-    defaultStyle: {
-      font: useTimesFont ? 'Times' : 'Roboto',
-      fontSize: 10,
-      lineHeight: 1.25
-    },
-    styles: {
-      th: { bold: true, fontSize: 9.5, fillColor: '#fef3c7', margin: [3, 4, 3, 4] },
-      td: { fontSize: 9.5, margin: [3, 4, 3, 4] }
-    },
-    content: [
-      { text: 'BẢNG TỔNG HỢP ĐIỂM ĐÁNH GIÁ HỘI ĐỒNG', fontSize: 14, bold: true, alignment: 'center', margin: [0, 0, 0, 4] },
-      { text: `${targetRound.title || ''} — ${act.title || ''}`, fontSize: 11, bold: true, alignment: 'center', margin: [0, 0, 0, 4] },
-      {
-        text: `Hội đồng: ${council.name || ''}  |  Phòng: ${council.room || '--'}  |  Ngày: ${council.date || '--'} (${council.startTime || '--'} - ${council.endTime || '--'})`,
-        fontSize: 10,
-        alignment: 'center',
-        margin: [0, 0, 0, 12]
-      },
-      {
-        table: {
-          headerRows: 1,
-          widths: colWidths,
-          body: [headerRow, ...bodyRows]
-        },
-        layout: {
-          hLineWidth: () => 0.5,
-          vLineWidth: () => 0.5,
-          hLineColor: () => '#94a3b8',
-          vLineColor: () => '#94a3b8'
-        }
-      },
-      {
-        columns: [
-          {
-            width: '*',
-            alignment: 'center',
-            margin: [0, 22, 0, 0],
-            text: [
-              { text: 'THƯ KÝ HỘI ĐỒNG\n', bold: true },
-              { text: '(Ký và ghi rõ họ tên)\n\n\n\n', italics: true, fontSize: 9 },
-              { text: secName, bold: true }
-            ]
-          },
-          {
-            width: '*',
-            alignment: 'center',
-            margin: [0, 22, 0, 0],
-            text: [
-              { text: `Ngày ${nowStr}\n`, italics: true, fontSize: 9 },
-              { text: 'CHỦ TỊCH HỘI ĐỒNG\n', bold: true },
-              { text: '(Ký và ghi rõ họ tên)\n\n\n\n', italics: true, fontSize: 9 },
-              { text: chairName, bold: true }
-            ]
-          }
-        ]
-      }
-    ]
-  };
+  const wb = window.XLSX.utils.book_new();
+  const ws = window.XLSX.utils.aoa_to_sheet(aoa);
+  const totalCols = headers.length;
+  ws['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: Math.max(0, totalCols - 1) } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: Math.max(0, totalCols - 1) } }
+  ];
+  ws['!cols'] = [
+    { wch: 6 },
+    { wch: 12 },
+    { wch: 26 },
+    ...slots.map(() => ({ wch: 22 })),
+    ...(mode === 'letter' ? [{ wch: 18 }, { wch: 22 }] : [{ wch: 16 }])
+  ];
 
+  window.XLSX.utils.book_append_sheet(wb, ws, 'BANG_DIEM_HOI_DONG');
   const safeCouncil = String(council.name || councilId).replace(/[^a-zA-Z0-9_-]/g, '_');
   const safeAct = String(act.slug || act.order || 'moc').replace(/[^a-zA-Z0-9_-]/g, '_');
-  window.pdfMake.createPdf(docDefinition).download(`Bang_diem_${safeCouncil}_${safeAct}.pdf`);
-  showToast('✓ Đã xuất file PDF bảng điểm Hội đồng!', 'success');
+  window.XLSX.writeFile(wb, `Bang_diem_${safeCouncil}_${safeAct}.xlsx`);
+  showToast('✓ Đã xuất file Excel bảng điểm Hội đồng!', 'success');
 };
 
 // --- SUBMODULE WINDOW BRIDGE ---
@@ -1146,5 +1092,5 @@ if (typeof window !== 'undefined') {
   if (typeof resolveScoreNumericValue !== 'undefined') window.resolveScoreNumericValue = resolveScoreNumericValue;
   if (typeof resolveNumericToLetter !== 'undefined') window.resolveNumericToLetter = resolveNumericToLetter;
   if (typeof getOfficialDefenseScore !== 'undefined') window.getOfficialDefenseScore = getOfficialDefenseScore;
-  if (typeof window.exportCouncilScoresPdf === 'function') window.exportCouncilScoresPdf = window.exportCouncilScoresPdf;
+  if (typeof window.exportCouncilScoresExcel === 'function') window.exportCouncilScoresExcel = window.exportCouncilScoresExcel;
 }

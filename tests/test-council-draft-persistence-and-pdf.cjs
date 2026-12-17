@@ -9,12 +9,13 @@ test('=== COUNCIL DRAFT PERSISTENCE, CHAIR/SECRETARY VISIBILITY & PDF EXPORT ===
   const workspaceCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'grading', 'rubrics-workspace.js'), 'utf8');
   const rulesCode = fs.readFileSync(path.join(__dirname, '..', 'firestore.rules'), 'utf8');
 
-  await t.test('1. Draft scores auto-persist to localStorage and Firestore reviewDecisions', () => {
+  await t.test('1. Draft scores auto-persist silently to localStorage and Firestore reviewDecisions', () => {
     assert.ok(scoringCode.includes('window.scheduleCouncilDraftAutoSave = function(sid)'));
     assert.ok(scoringCode.includes('async function persistCouncilDraftToFirestore(sid)'));
     assert.ok(scoringCode.includes('hydrateCouncilDraftFromStorage('));
     assert.ok(scoringCode.includes('clearCouncilDraftFromStorage('));
     assert.ok(scoringCode.includes("status: 'draft'"));
+    assert.ok(!scoringCode.includes('id="cws-draft-sync-status"'), 'Must not render noisy draft sync indicator badge');
     assert.ok(defenseCode.includes('window.scheduleCouncilDraftAutoSave?.(sid)'));
   });
 
@@ -32,10 +33,10 @@ test('=== COUNCIL DRAFT PERSISTENCE, CHAIR/SECRETARY VISIBILITY & PDF EXPORT ===
     assert.ok(defenseCode.includes('const canCalibrate = Boolean(isAdmin || isChair);'));
   });
 
-  await t.test('4. Chair, Secretary (when ended), and Admin have PDF export button and generator', () => {
-    assert.ok(defenseCode.includes('const showPdfExportBtn = Boolean(isAdmin || (isEndedOrFinalized && (isChair || isSecretary)));'));
-    assert.ok(defenseCode.includes('onclick="exportCouncilScoresPdf()"'));
-    assert.ok(defenseCode.includes('window.exportCouncilScoresPdf = async function()'));
+  await t.test('4. Chair, Secretary (when ended), and Admin have Excel export button and generator', () => {
+    assert.ok(defenseCode.includes('const showExcelExportBtn = Boolean(isAdmin || (isEndedOrFinalized && (isChair || isSecretary)));'));
+    assert.ok(defenseCode.includes('onclick="exportCouncilScoresExcel()"'));
+    assert.ok(defenseCode.includes('window.exportCouncilScoresExcel = function()'));
     assert.ok(defenseCode.includes('BẢNG TỔNG HỢP ĐIỂM ĐÁNH GIÁ HỘI ĐỒNG'));
   });
 });
