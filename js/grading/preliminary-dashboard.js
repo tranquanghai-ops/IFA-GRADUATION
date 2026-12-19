@@ -186,7 +186,7 @@ export function findProgressReviewActivity(targetRound, phase) {
 }
 
 export const PASSING_PROGRESS_LETTER_GRADES = ['A+', 'A', 'A-', 'B+', 'B', 'B-'];
-export const FAILING_PROGRESS_LETTER_GRADES = ['C+', 'C', 'C-', 'D+', 'D', 'D-', 'F'];
+export const FAILING_PROGRESS_LETTER_GRADES = ['C+', 'C', 'C-', 'D+', 'D', 'D-', 'F', 'V'];
 
 export function isProgressReviewPassed(letterGrade, numericScore = null) {
   if (letterGrade && typeof letterGrade === 'string') {

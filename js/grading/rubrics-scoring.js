@@ -136,12 +136,13 @@ function renderScoringSection() {
     const allC = opts.filter(o => String(o.key).startsWith('C') || String(o.code).startsWith('C'));
     const finalCOpts = cOpts.length > 0 ? cOpts : allC;
 
-    // Any other tiers (D, F, etc.)
+    // Any other tiers (D, F, etc.) — exclude special absent marker 'V' (rendered separately below)
     const usedSet = new Set([...finalAOpts, ...finalBOpts, ...finalCOpts].filter(Boolean));
-    const otherOpts = opts.filter(o => !usedSet.has(o)).sort((a, b) => {
+    const otherOpts = opts.filter(o => !usedSet.has(o) && String(o.key || o.code).trim().toUpperCase() !== 'V').sort((a, b) => {
       const order = ['D-', 'D', 'D+'];
       return order.indexOf(String(a.key || a.code)) - order.indexOf(String(b.key || b.code));
     });
+    const isAbsentSelected = Boolean(currentVal) && String(currentVal).trim().toUpperCase() === 'V';
 
     inputHtml = `
       <div class="space-y-2">
@@ -174,6 +175,14 @@ function renderScoringSection() {
             ${otherOpts.map(o => renderLetterBtn(o)).join('')}
           </div>
         ` : ''}
+
+        <!-- ABSENT OPTION (V - Vắng) -->
+        <div class="pt-1">
+          <button type="button" ${isCompleted ? 'disabled' : ''} onclick="onSelectLetterScore('V')" class="w-full p-2 sm:p-2.5 rounded-xl border text-center transition-all flex items-center justify-center gap-2 ${isAbsentSelected ? 'bg-rose-50 border-rose-500 ring-2 ring-rose-500 font-black text-rose-900 shadow-xs' : 'bg-white border-dashed border-rose-300 hover:border-rose-400 hover:bg-rose-50/40 font-semibold text-rose-700'} ${isCompleted ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'}">
+            <span class="text-sm sm:text-base font-mono font-black">V</span>
+            <span class="text-xs sm:text-sm">— Vắng mặt (Không trình bày)</span>
+          </button>
+        </div>
 
         <input type="hidden" id="cws-score-input-letter" value="${currentVal}">
       </div>
@@ -421,12 +430,17 @@ async function persistCouncilDraftToFirestore(sid) {
 
   let selectedLetterCode = null;
   let selectedLetterNumericValue = null;
+  const isDraftAbsent = mode === 'letter' && String(value || '').trim().toUpperCase() === 'V';
   if (mode === 'letter' && value) {
-    const scale = normalizeLetterGradeOptions(act?.scoringConfig?.letterScale || DEFAULT_LETTER_GRADE_SCALE);
-    const matched = scale.find(opt => String(opt.key).trim().toUpperCase() === String(value).trim().toUpperCase());
-    if (matched) {
-      selectedLetterCode = matched.key;
-      selectedLetterNumericValue = Number(matched.numericValue);
+    if (isDraftAbsent) {
+      selectedLetterCode = 'V';
+    } else {
+      const scale = normalizeLetterGradeOptions(act?.scoringConfig?.letterScale || DEFAULT_LETTER_GRADE_SCALE);
+      const matched = scale.find(opt => String(opt.key).trim().toUpperCase() === String(value).trim().toUpperCase());
+      if (matched) {
+        selectedLetterCode = matched.key;
+        selectedLetterNumericValue = Number(matched.numericValue);
+      }
     }
   }
 
@@ -449,6 +463,7 @@ async function persistCouncilDraftToFirestore(sid) {
     role: auth?.role || 'member',
     mode,
     value,
+    ...(isDraftAbsent ? { isAbsent: true } : { isAbsent: false }),
     ...(selectedLetterCode ? { selectedLetterCode } : {}),
     ...(typeof selectedLetterNumericValue === 'number' ? { selectedLetterNumericValue, numericValue: selectedLetterNumericValue } : {}),
     ...((mode === 'numeric' || mode === 'defense_rubric') && typeof value === 'number' ? { numericValue: value } : {}),
@@ -631,11 +646,14 @@ window.saveCurrentScore = async function(isCompleted) {
 
   let selectedLetterCode = undefined;
   let selectedLetterNumericValue = undefined;
+  const isAbsentVal = mode === 'letter' && String(val).trim().toUpperCase() === 'V';
   if (mode === 'letter') {
-    selectedLetterCode = String(val);
-    const letterOpt = (act.scoringConfig?.letterOptions || []).find(o => String(o.key) === selectedLetterCode || String(o.code) === selectedLetterCode);
-    if (letterOpt && typeof letterOpt.numericValue === 'number') {
-      selectedLetterNumericValue = Math.min(letterOpt.numericValue, 9.5);
+    selectedLetterCode = isAbsentVal ? 'V' : String(val);
+    if (!isAbsentVal) {
+      const letterOpt = (act.scoringConfig?.letterOptions || []).find(o => String(o.key) === selectedLetterCode || String(o.code) === selectedLetterCode);
+      if (letterOpt && typeof letterOpt.numericValue === 'number') {
+        selectedLetterNumericValue = Math.min(letterOpt.numericValue, 9.5);
+      }
     }
   }
 
@@ -652,7 +670,8 @@ window.saveCurrentScore = async function(isCompleted) {
     slotKey: auth.slotKey || 'admin',
     role: auth.role || 'member',
     mode,
-    value: (mode === 'numeric' || mode === 'defense_rubric') ? parseFloat(val) : String(val),
+    value: (mode === 'numeric' || mode === 'defense_rubric') ? parseFloat(val) : (isAbsentVal ? 'V' : String(val)),
+    ...(isAbsentVal ? { isAbsent: true } : { isAbsent: false }),
     ...(mode === 'letter' ? { selectedLetterCode } : {}),
     ...(typeof selectedLetterNumericValue === 'number' ? { selectedLetterNumericValue } : {}),
     ...((mode === 'numeric' || mode === 'defense_rubric')
@@ -858,11 +877,14 @@ window.batchFinalizeAllCouncilScores = async function() {
   for (const item of draftCandidates) {
     let selectedLetterCode = undefined;
     let selectedLetterNumericValue = undefined;
+    const isItemAbsent = mode === 'letter' && String(item.value).trim().toUpperCase() === 'V';
     if (mode === 'letter') {
-      selectedLetterCode = String(item.value);
-      const letterOpt = (act.scoringConfig?.letterOptions || []).find(o => String(o.key) === selectedLetterCode || String(o.code) === selectedLetterCode);
-      if (letterOpt && typeof letterOpt.numericValue === 'number') {
-        selectedLetterNumericValue = Math.min(letterOpt.numericValue, 9.5);
+      selectedLetterCode = isItemAbsent ? 'V' : String(item.value);
+      if (!isItemAbsent) {
+        const letterOpt = (act.scoringConfig?.letterOptions || []).find(o => String(o.key) === selectedLetterCode || String(o.code) === selectedLetterCode);
+        if (letterOpt && typeof letterOpt.numericValue === 'number') {
+          selectedLetterNumericValue = Math.min(letterOpt.numericValue, 9.5);
+        }
       }
     }
 
@@ -878,7 +900,8 @@ window.batchFinalizeAllCouncilScores = async function() {
       slotKey: auth?.slotKey || 'admin',
       role: auth?.role || 'member',
       mode,
-      value: (mode === 'numeric' || mode === 'defense_rubric') ? parseFloat(item.value) : String(item.value),
+      value: (mode === 'numeric' || mode === 'defense_rubric') ? parseFloat(item.value) : (isItemAbsent ? 'V' : String(item.value)),
+      ...(isItemAbsent ? { isAbsent: true } : { isAbsent: false }),
       ...(mode === 'letter' ? { selectedLetterCode } : {}),
       ...(typeof selectedLetterNumericValue === 'number' ? { selectedLetterNumericValue } : {}),
       ...((mode === 'numeric' || mode === 'defense_rubric')

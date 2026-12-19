@@ -43,4 +43,15 @@ test('=== COUNCIL DRAFT PERSISTENCE, CHAIR/SECRETARY VISIBILITY & PDF EXPORT ===
     assert.ok(councilsCode.includes('exportCouncilCardExcel('));
     assert.ok(workspaceCode.includes('async function loadCouncilScores(roundId, activityId, councilId) {\n  state.councilScores = state.councilScores || {};') || workspaceCode.includes('async function loadCouncilScores(roundId, activityId, councilId) {\r\n  state.councilScores = state.councilScores || {};'));
   });
+
+  await t.test('5. Grading card supports Absent (V) and final grade resolves to V', () => {
+    const prelimCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'grading', 'preliminary-dashboard.js'), 'utf8');
+    assert.ok(scoringCode.includes("onSelectLetterScore('V')"));
+    assert.ok(scoringCode.includes('Vắng mặt (Không trình bày)'));
+    assert.ok(scoringCode.includes("isAbsent: true"));
+    assert.ok(defenseCode.includes("letterGrade = 'V';"));
+    assert.ok(defenseCode.includes("formattedScore = 'V';"));
+    assert.ok(defenseCode.includes("official.isAbsent"));
+    assert.ok(prelimCode.includes("'V'"));
+  });
 });

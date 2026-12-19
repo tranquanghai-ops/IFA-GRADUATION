@@ -184,16 +184,27 @@ export function getOfficialDefenseScore(studentId, council, act, round) {
       ) || null;
     }
     const isCompleted = (score?.status === 'completed');
-    const resolvedNumeric = resolveScoreNumericValue(score, act);
+    const isScoreAbsent = Boolean(score && (score.isAbsent === true || String(score.value || '').trim().toUpperCase() === 'V'));
+    const resolvedNumeric = isScoreAbsent ? null : resolveScoreNumericValue(score, act);
 
     if (s.type === 'mandatory') {
       mandatoryTotal++;
-      if (isCompleted && typeof resolvedNumeric === 'number' && !isNaN(resolvedNumeric)) {
+      if (isCompleted && isScoreAbsent) {
+        mandatoryCompleted++;
+        mandatoryScores.push({ slotKey: s.key, scorerId, scorerName: assigned.memberName || scorerId, value: null, displayValue: 'V', isAbsent: true });
+      } else if (isCompleted && typeof resolvedNumeric === 'number' && !isNaN(resolvedNumeric)) {
         mandatoryCompleted++;
         mandatoryScores.push({ slotKey: s.key, scorerId, scorerName: assigned.memberName || scorerId, value: resolvedNumeric, displayValue: score.value });
       }
     } else if (s.type === 'guest') {
-      if (isCompleted && typeof resolvedNumeric === 'number' && !isNaN(resolvedNumeric)) {
+      if (isCompleted && isScoreAbsent) {
+        const isIncluded = council.guestInclusion?.[studentId]?.[s.key] !== false;
+        if (isIncluded) {
+          includedGuestScores.push({ slotKey: s.key, scorerId, scorerName: assigned.memberName || scorerId, value: null, displayValue: 'V', isAbsent: true });
+        } else {
+          excludedGuestScores.push({ slotKey: s.key, scorerId, scorerName: assigned.memberName || scorerId, value: null, displayValue: 'V', isAbsent: true });
+        }
+      } else if (isCompleted && typeof resolvedNumeric === 'number' && !isNaN(resolvedNumeric)) {
         const isIncluded = council.guestInclusion?.[studentId]?.[s.key] !== false;
         if (isIncluded) {
           includedGuestScores.push({ slotKey: s.key, scorerId, scorerName: assigned.memberName || scorerId, value: resolvedNumeric, displayValue: score.value });
@@ -205,16 +216,24 @@ export function getOfficialDefenseScore(studentId, council, act, round) {
   }
 
   const mandatoryComplete = (mandatoryTotal > 0 && mandatoryCompleted === mandatoryTotal);
-  const allIncluded = [...mandatoryScores.map(s => s.value), ...includedGuestScores.map(s => s.value)];
+  const allIncludedEntries = [...mandatoryScores, ...includedGuestScores];
+  const isAbsent = mandatoryScores.some(s => s.isAbsent)
+    || (allIncludedEntries.length > 0 && allIncludedEntries.every(s => s.isAbsent));
+  const allIncluded = allIncludedEntries.filter(s => !s.isAbsent && typeof s.value === 'number').map(s => s.value);
   // Retain full IEEE 754 precision!
-  const rawAverage = allIncluded.length > 0 ? (allIncluded.reduce((a, b) => a + b, 0) / allIncluded.length) : null;
+  const rawAverage = (!isAbsent && allIncluded.length > 0)
+    ? (allIncluded.reduce((a, b) => a + b, 0) / allIncluded.length)
+    : null;
 
   const mode = act.scoringConfig?.mode || 'numeric';
   let letterGrade = null;
   let letterLabel = null;
   const hasLetterScores = mandatoryScores.some(s => typeof s.displayValue === 'string' && /[A-DF]/i.test(s.displayValue))
     || includedGuestScores.some(s => typeof s.displayValue === 'string' && /[A-DF]/i.test(s.displayValue));
-  if ((mode === 'letter' || hasLetterScores) && rawAverage !== null) {
+  if (isAbsent) {
+    letterGrade = 'V';
+    letterLabel = 'Vắng';
+  } else if ((mode === 'letter' || hasLetterScores) && rawAverage !== null) {
     const resolved = resolveNumericToLetter(rawAverage, act);
     if (resolved) {
       letterGrade = resolved.key;
@@ -222,10 +241,12 @@ export function getOfficialDefenseScore(studentId, council, act, round) {
     }
   }
 
-  // formattedScore: in letter mode, official score must display the letter grade (A/B/C)!
+  // formattedScore: absent students always show 'V'; in letter mode, official score displays letter grade;
   // in numeric/defense_rubric, displays 2 decimal places.
   let formattedScore = '--';
-  if (rawAverage !== null) {
+  if (isAbsent) {
+    formattedScore = 'V';
+  } else if (rawAverage !== null) {
     if (mode === 'letter' || hasLetterScores) {
       formattedScore = letterGrade || '--';
     } else {
@@ -236,6 +257,7 @@ export function getOfficialDefenseScore(studentId, council, act, round) {
   return {
     studentId,
     mode,
+    isAbsent,
     isComplete: mandatoryComplete,
     mandatoryTotal,
     mandatoryCompleted,
@@ -248,7 +270,7 @@ export function getOfficialDefenseScore(studentId, council, act, round) {
     mandatoryScores,
     includedGuestScores,
     excludedGuestScores,
-    allScoresCount: allIncluded.length
+    allScoresCount: isAbsent ? allIncludedEntries.filter(s => s.isAbsent).length : allIncluded.length
   };
 }
 
@@ -552,7 +574,16 @@ window.renderPostCouncilSection = function() {
     // Summary / Official Column
     let summaryColumnHtml = '';
     if (isEndedOrFinalized) {
-      if (mode === 'letter') {
+      if (official.isAbsent) {
+        summaryColumnHtml = `
+          <td class="p-2 text-center bg-rose-50/60">
+            <div class="flex flex-col items-center">
+              <span class="inline-flex items-center justify-center px-3 py-1 rounded-lg text-base font-black bg-rose-100 text-rose-800 border border-rose-300 shadow-xs">V</span>
+              <span class="text-[10px] text-rose-600 font-semibold mt-0.5">Vắng</span>
+            </div>
+          </td>
+        `;
+      } else if (mode === 'letter') {
         const letterHtml = official.letterGrade
           ? `<div class="flex flex-col items-center">
                <span class="inline-flex items-center justify-center px-3 py-1 rounded-lg text-base font-black bg-indigo-100 text-indigo-900 border border-indigo-200 shadow-xs">
@@ -753,25 +784,30 @@ window.saveScoreCalibration = async function() {
   let numericVal = null;
 
   if (mode === 'letter') {
-    const rawOpts = (Array.isArray(act?.scoringConfig?.letterOptions) && act.scoringConfig.letterOptions.length > 0)
-      ? act.scoringConfig.letterOptions
-      : (typeof DEFAULT_LETTER_GRADE_SCALE !== 'undefined' ? DEFAULT_LETTER_GRADE_SCALE : (window.DEFAULT_LETTER_GRADE_SCALE || []));
-    const opt = rawOpts.find(o => String(o.key).trim().toUpperCase() === String(newValStr).trim().toUpperCase() || String(o.code).trim().toUpperCase() === String(newValStr).trim().toUpperCase());
-    if (opt) {
-      newVal = opt.key || opt.code;
-      numericVal = opt.numericValue;
-    } else if (!isNaN(Number(newValStr))) {
-      const resolved = resolveNumericToLetter(Number(newValStr), act);
-      if (resolved) {
-        newVal = resolved.key;
-        numericVal = resolved.numericValue;
+    if (String(newValStr || '').trim().toUpperCase() === 'V') {
+      newVal = 'V';
+      numericVal = null;
+    } else {
+      const rawOpts = (Array.isArray(act?.scoringConfig?.letterOptions) && act.scoringConfig.letterOptions.length > 0)
+        ? act.scoringConfig.letterOptions
+        : (typeof DEFAULT_LETTER_GRADE_SCALE !== 'undefined' ? DEFAULT_LETTER_GRADE_SCALE : (window.DEFAULT_LETTER_GRADE_SCALE || []));
+      const opt = rawOpts.find(o => String(o.key).trim().toUpperCase() === String(newValStr).trim().toUpperCase() || String(o.code).trim().toUpperCase() === String(newValStr).trim().toUpperCase());
+      if (opt) {
+        newVal = opt.key || opt.code;
+        numericVal = opt.numericValue;
+      } else if (!isNaN(Number(newValStr))) {
+        const resolved = resolveNumericToLetter(Number(newValStr), act);
+        if (resolved) {
+          newVal = resolved.key;
+          numericVal = resolved.numericValue;
+        } else {
+          showToast('Vui lòng nhập mức điểm chữ hợp lệ (ví dụ: A, B, C, V...)!', 'warning');
+          return;
+        }
       } else {
-        showToast('Vui lòng nhập mức điểm chữ hợp lệ (ví dụ: A, B, C...)!', 'warning');
+        showToast('Mức điểm chữ không hợp lệ trong thang điểm của đợt duyệt!', 'warning');
         return;
       }
-    } else {
-      showToast('Mức điểm chữ không hợp lệ trong thang điểm của đợt duyệt!', 'warning');
-      return;
     }
   } else {
     if (newValStr === '' || newValStr === null || isNaN(Number(newValStr))) {
@@ -1063,9 +1099,11 @@ window.exportCouncilScoresExcel = function(optRoundId = null, optActivityId = nu
       return score.value ?? '';
     });
 
-    const summaryCells = mode === 'letter'
-      ? [official.letterGrade || '--', official.formattedNumericScore || '--']
-      : [official.formattedScore || '--'];
+    const summaryCells = official.isAbsent
+      ? (mode === 'letter' ? ['V', 'V'] : ['V'])
+      : (mode === 'letter'
+        ? [official.letterGrade || '--', official.formattedNumericScore || '--']
+        : [official.formattedScore || '--']);
 
     return {
       order: asgn.order || (idx + 1),
