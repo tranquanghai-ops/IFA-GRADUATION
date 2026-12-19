@@ -174,6 +174,13 @@ test('D. Backend & Google Drive "File cũ" Archiving Suite', async (t) => {
     assert.match(backendSource, /const fileName = driveDoc\.fileName \|\| driveDoc\.name \|\| f\.validatedName/);
   });
 
+  await t.test('1b. submitActivityHandler validates files using activity maxFileSizeMB & acceptedExtensions', () => {
+    assert.match(
+      backendSource,
+      /validateFile\(\{ name: fileName, size: fileSize, type: fileMime \}, effectiveLimit, acceptedExtensions\)/
+    );
+  });
+
   await t.test('2. completeUploadHandler writes both fileName and name in persistentRecord', () => {
     assert.match(backendSource, /fileName: verified\.fileName,\s*name: verified\.fileName/);
   });

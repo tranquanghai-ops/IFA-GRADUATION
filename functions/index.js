@@ -1060,6 +1060,19 @@ async function submitActivityHandler(req, res) {
       return res.status(400).json({ error: 'MISSING_STUDENT_ID', message: 'Không thể xác định mã số sinh viên.' });
     }
 
+    // Load activity config up front so file validation uses the configured maxFileSizeMB & acceptedExtensions
+    const configRoundDoc = await getDocument('graduationRounds/' + encodeURIComponent(roundId), serverToken);
+    if (!configRoundDoc) {
+      return res.status(404).json({ error: 'ROUND_NOT_FOUND', message: 'Không tìm thấy đợt tốt nghiệp.' });
+    }
+    const configActivity = (configRoundDoc.activities || []).find(a => a.id === activityId);
+    if (!configActivity) {
+      return res.status(404).json({ error: 'ACTIVITY_NOT_FOUND', message: 'Không tìm thấy hoạt động nộp bài.' });
+    }
+    const maxFileSizeMB = Number(configActivity.submissionConfig?.maxFileSizeMB) || 100;
+    const effectiveLimit = getEffectiveMaxBytes(maxFileSizeMB * 1024 * 1024);
+    const acceptedExtensions = configActivity.submissionConfig?.acceptedExtensions;
+
     // (5) Verify files against driveFiles collection with strict equality and server-derived metadata
     const verifiedFiles = [];
     for (const f of files) {
@@ -1107,9 +1120,9 @@ async function submitActivityHandler(req, res) {
       const fileSize = driveDoc.size;
       const fileMime = driveDoc.mimeType || 'application/octet-stream';
 
-      // Validate file size and extension from server-verified driveDoc
+      // Validate file size and extension from server-verified driveDoc against activity config
       try {
-        validateFile({ name: fileName, size: fileSize, type: fileMime });
+        validateFile({ name: fileName, size: fileSize, type: fileMime }, effectiveLimit, acceptedExtensions);
       } catch (valFileErr) {
         return res.status(400).json({
           error: 'FILE_VALIDATION_FAILED',
