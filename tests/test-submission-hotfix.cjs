@@ -53,6 +53,18 @@ test('A. PDF & PPTX Validation Suite', async (t) => {
     });
   });
 
+  await t.test('4b. Accepts Windows/browser archive MIME aliases (application/x-compressed, x-rar, x-zip, x-7z)', () => {
+    for (const mime of ['application/x-compressed', 'application/x-rar', 'application/x-zip', 'multipart/x-zip', 'application/x-7z', 'APPLICATION/X-COMPRESSED']) {
+      assert.doesNotThrow(() => {
+        validateFile({
+          name: 'HD1-11900395-NguyenKhanhThinh.rar',
+          size: Math.round(132.05 * 1024 * 1024),
+          type: mime
+        }, 2048 * 1024 * 1024, ['zip', 'rar', '7z']);
+      }, `Expected MIME ${mime} to be accepted`);
+    }
+  });
+
   await t.test('5. File without extension throws meaningful error', () => {
     assert.throws(
       () => validateFile({ name: 'document', size: 1024, type: 'application/pdf' }, 200 * 1024 * 1024),

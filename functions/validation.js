@@ -16,10 +16,15 @@ const ALLOWED_MIME_TYPES = new Set([
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   'application/msword',
   'application/zip',
+  'application/x-zip',
   'application/x-zip-compressed',
+  'multipart/x-zip',
   'application/x-rar-compressed',
+  'application/x-rar',
   'application/vnd.rar',
+  'application/x-compressed',
   'application/x-7z-compressed',
+  'application/x-7z',
   'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   'application/vnd.ms-excel',
   'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -97,7 +102,8 @@ function validateFile(fileMeta, customMaxBytes, acceptedExtensions) {
     }
   }
 
-  if (fileMeta.type && !ALLOWED_MIME_TYPES.has(fileMeta.type)) {
+  const normalizedMime = fileMeta.type ? String(fileMeta.type).trim().toLowerCase() : '';
+  if (normalizedMime && !ALLOWED_MIME_TYPES.has(normalizedMime)) {
     throw new ValidationError('Loại MIME không được phép: ' + fileMeta.type);
   }
 
