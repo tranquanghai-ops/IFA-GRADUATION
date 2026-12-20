@@ -430,9 +430,24 @@ window.openCouncilWorkspace = async function(roundId, activityId, councilId, aut
   await loadCouncilScores(roundId, activityId, councilId);
 
   // Setup initial selected student
+  const forceStoppedIds = new Set();
+  [
+    ...(Array.isArray(targetRound?.eligibleStudents) ? targetRound.eligibleStudents : []),
+    ...(Array.isArray(targetRound?.registrations) ? targetRound.registrations : []),
+    ...(Array.isArray(state.councilStudentsByRound?.[roundId]) ? state.councilStudentsByRound[roundId] : []),
+    ...((state.adminReviewData?.roundId === roundId && Array.isArray(state.adminReviewData?.registrations)) ? state.adminReviewData.registrations : [])
+  ].forEach(s => {
+    if (s && s.forceStopped === true) {
+      const k = String(s.studentId || s.mssv || s.id || '').trim().toUpperCase();
+      if (k) forceStoppedIds.add(k);
+    }
+  });
+  const isCouncilClosed = Boolean(council?.status === 'ended' || council?.status === 'finalized' || council?.status === 'completed');
+
   const assignments = act.councilStudentAssignments || [];
   const councilStudents = assignments
     .filter(a => a.councilId === councilId)
+    .filter(a => isCouncilClosed || !forceStoppedIds.has(String(a.studentId || '').trim().toUpperCase()))
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
   const presentingStudent = councilStudents.find(a => a.presentationStatus === 'presenting');
@@ -559,7 +574,8 @@ function setupCouncilRealtimeSync(roundId, activityId, councilId) {
   }, (err) => console.warn('Realtime council live listener notice:', err));
 
   const actorEmail = String(getEffectiveActor()?.email || '').toLowerCase().trim();
-  const guestScoreOnly = !state.isAdmin && !actorEmail.endsWith('@tdtu.edu.vn');
+  const wsAuth = state.activeCouncilWorkspace?.auth || {};
+  const guestScoreOnly = !state.isAdmin && !wsAuth.isAdmin && !wsAuth.isChair && !wsAuth.isSecretary && !actorEmail.endsWith('@tdtu.edu.vn');
   const scoreQuery = guestScoreOnly
     ? query(collection(db, 'graduationRounds', roundId, 'reviewDecisions'), where('scorerEmail', '==', actorEmail))
     : query(collection(db, 'graduationRounds', roundId, 'reviewDecisions'), where('activityId', '==', activityId), where('councilId', '==', councilId));
@@ -1249,9 +1265,24 @@ function renderCouncilStudentList() {
   const council = (act?.councils || []).find(c => c.id === councilId);
   if (!targetRound || !act) return;
 
+  const forceStoppedIds = new Set();
+  [
+    ...(Array.isArray(targetRound?.eligibleStudents) ? targetRound.eligibleStudents : []),
+    ...(Array.isArray(targetRound?.registrations) ? targetRound.registrations : []),
+    ...(Array.isArray(state.councilStudentsByRound?.[roundId]) ? state.councilStudentsByRound[roundId] : []),
+    ...((state.adminReviewData?.roundId === roundId && Array.isArray(state.adminReviewData?.registrations)) ? state.adminReviewData.registrations : [])
+  ].forEach(s => {
+    if (s && s.forceStopped === true) {
+      const k = String(s.studentId || s.mssv || s.id || '').trim().toUpperCase();
+      if (k) forceStoppedIds.add(k);
+    }
+  });
+  const isCouncilClosed = Boolean(council?.status === 'ended' || council?.status === 'finalized' || council?.status === 'completed');
+
   const assignments = act.councilStudentAssignments || [];
   const councilStudents = assignments
     .filter(a => a.councilId === councilId)
+    .filter(a => isCouncilClosed || !forceStoppedIds.has(String(a.studentId || '').trim().toUpperCase()))
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
   const mobileCountBadge = document.getElementById('cws-mobile-student-count-badge');
@@ -1305,11 +1336,29 @@ function renderCouncilStudentList() {
     let scoreStatus = 'none';
     if (scoringEnabled) {
       const scoreKey = `${activityId}_${councilId}_${sid}_${myScorerId}`;
-      const myScore = state.councilScores?.[scoreKey];
-      const localValue = state.councilLocalDrafts?.[sid]?.value;
+      const actorEmailLower = String(getEffectiveActor()?.email || '').toLowerCase().trim();
+      const emailKey = actorEmailLower ? `${activityId}_${councilId}_${sid}_${actorEmailLower}` : null;
+      let myScore = state.councilScores?.[scoreKey] || (emailKey ? state.councilScores?.[emailKey] : null) || null;
+      if (!myScore && state.councilScores) {
+        myScore = Object.values(state.councilScores).find(item =>
+          item && item.studentId === sid && item.councilId === councilId && (
+            (myScorerId && item.scorerId === myScorerId) ||
+            (actorEmailLower && String(item.scorerEmail || item.decidedBy || '').toLowerCase() === actorEmailLower) ||
+            (auth?.slotKey && item.slotKey === auth.slotKey)
+          )
+        ) || null;
+      }
+      const localDraft = state.councilLocalDrafts?.[sid];
+      let localValue = localDraft?.value;
+      if ((localValue === undefined || localValue === null || localValue === '') && localDraft?.components) {
+        const compVals = Object.values(localDraft.components).map(Number).filter(v => Number.isFinite(v));
+        if (compVals.length > 0) {
+          localValue = compVals.reduce((a, b) => a + b, 0).toFixed(2).replace(/\.00$/, '');
+        }
+      }
       const scoreValue = myScore?.status === 'completed'
         ? myScore.value
-        : (localValue !== undefined ? localValue : myScore?.value);
+        : ((localValue !== undefined && localValue !== null && localValue !== '') ? localValue : myScore?.value);
       const scoreText = scoreValue !== undefined && scoreValue !== null && scoreValue !== '' ? escapeHtml(String(scoreValue)) : '';
 
       if (myScore?.status === 'completed') {
@@ -1632,11 +1681,27 @@ window.moveCouncilStudentPresentationOrder = async function(fromSid, toSid, plac
   }
   const targetRound = (state.rounds || []).find(r => r.id === roundId);
   const act = (targetRound?.activities || []).find(a => a.id === activityId);
+  const council = (act?.councils || []).find(c => c.id === councilId);
   if (!act) return;
+
+  const forceStoppedIds = new Set();
+  [
+    ...(Array.isArray(targetRound?.eligibleStudents) ? targetRound.eligibleStudents : []),
+    ...(Array.isArray(targetRound?.registrations) ? targetRound.registrations : []),
+    ...(Array.isArray(state.councilStudentsByRound?.[roundId]) ? state.councilStudentsByRound[roundId] : []),
+    ...((state.adminReviewData?.roundId === roundId && Array.isArray(state.adminReviewData?.registrations)) ? state.adminReviewData.registrations : [])
+  ].forEach(s => {
+    if (s && s.forceStopped === true) {
+      const k = String(s.studentId || s.mssv || s.id || '').trim().toUpperCase();
+      if (k) forceStoppedIds.add(k);
+    }
+  });
+  const isCouncilClosed = Boolean(council?.status === 'ended' || council?.status === 'finalized' || council?.status === 'completed');
 
   const assignments = act.councilStudentAssignments || [];
   const councilStudents = assignments
     .filter(a => a.councilId === councilId)
+    .filter(a => isCouncilClosed || !forceStoppedIds.has(String(a.studentId || '').trim().toUpperCase()))
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
   const fromIndex = councilStudents.findIndex(a => a.studentId === fromSid);
@@ -1683,11 +1748,27 @@ window.moveCouncilStudentPresentationOrderStep = async function(sid, delta) {
   }
   const targetRound = (state.rounds || []).find(r => r.id === roundId);
   const act = (targetRound?.activities || []).find(a => a.id === activityId);
+  const council = (act?.councils || []).find(c => c.id === councilId);
   if (!act) return;
+
+  const forceStoppedIds = new Set();
+  [
+    ...(Array.isArray(targetRound?.eligibleStudents) ? targetRound.eligibleStudents : []),
+    ...(Array.isArray(targetRound?.registrations) ? targetRound.registrations : []),
+    ...(Array.isArray(state.councilStudentsByRound?.[roundId]) ? state.councilStudentsByRound[roundId] : []),
+    ...((state.adminReviewData?.roundId === roundId && Array.isArray(state.adminReviewData?.registrations)) ? state.adminReviewData.registrations : [])
+  ].forEach(s => {
+    if (s && s.forceStopped === true) {
+      const k = String(s.studentId || s.mssv || s.id || '').trim().toUpperCase();
+      if (k) forceStoppedIds.add(k);
+    }
+  });
+  const isCouncilClosed = Boolean(council?.status === 'ended' || council?.status === 'finalized' || council?.status === 'completed');
 
   const assignments = act.councilStudentAssignments || [];
   const councilStudents = assignments
     .filter(a => a.councilId === councilId)
+    .filter(a => isCouncilClosed || !forceStoppedIds.has(String(a.studentId || '').trim().toUpperCase()))
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
   const curIdx = councilStudents.findIndex(a => a.studentId === sid);
@@ -1713,9 +1794,24 @@ window.renderCouncilMemberRankingList = function() {
   const council = (act?.councils || []).find(c => c.id === councilId);
   if (!targetRound || !act || !council) return;
 
+  const forceStoppedIds = new Set();
+  [
+    ...(Array.isArray(targetRound?.eligibleStudents) ? targetRound.eligibleStudents : []),
+    ...(Array.isArray(targetRound?.registrations) ? targetRound.registrations : []),
+    ...(Array.isArray(state.councilStudentsByRound?.[roundId]) ? state.councilStudentsByRound[roundId] : []),
+    ...((state.adminReviewData?.roundId === roundId && Array.isArray(state.adminReviewData?.registrations)) ? state.adminReviewData.registrations : [])
+  ].forEach(s => {
+    if (s && s.forceStopped === true) {
+      const k = String(s.studentId || s.mssv || s.id || '').trim().toUpperCase();
+      if (k) forceStoppedIds.add(k);
+    }
+  });
+  const isCouncilClosed = Boolean(council?.status === 'ended' || council?.status === 'finalized' || council?.status === 'completed');
+
   const assignments = act.councilStudentAssignments || [];
   const councilStudents = assignments
     .filter(a => a.councilId === councilId)
+    .filter(a => isCouncilClosed || !forceStoppedIds.has(String(a.studentId || '').trim().toUpperCase()))
     .sort((a, b) => (a.order || 0) - (b.order || 0));
 
   if (councilStudents.length === 0) {

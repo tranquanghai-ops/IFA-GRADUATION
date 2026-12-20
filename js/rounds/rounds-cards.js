@@ -366,7 +366,7 @@ window.renderAdminRoundsCards = function() {
       const cat = getRoundStatusCategory(r);
       const shortCode = r.shortCode || r.slug || r.roundName || r.id;
       const timeRangeStr = fmtDateRange24h(r.openAtDate, r.closeAtDate);
-      const isCurrentActive = Boolean(r.isActive);
+      const isCurrentActive = Boolean(r.isActive) && cat !== 'ended' && cat !== 'hidden';
 
       let statusBadgeHtml = '';
       if (cat === 'running') {

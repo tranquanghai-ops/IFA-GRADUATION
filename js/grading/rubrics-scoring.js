@@ -194,9 +194,7 @@ function renderScoringSection() {
       { id: 'crit_tech', key: 'technique', label: 'Kỹ thuật thể hiện', maxScore: 2, order: 3 },
       { id: 'crit_pres', key: 'presentation', label: 'Trình bày', maxScore: 1, order: 4 }
     ];
-    const components = (draft?.components !== undefined)
-      ? draft.components
-      : (savedScore?.components || {});
+    const components = { ...(savedScore?.components || {}), ...(draft?.components || {}) };
 
     let compSum = 0;
     const compRows = rubric.map(crit => {
@@ -356,10 +354,15 @@ function persistCouncilDraftToStorage(sid) {
     if (!roundId || !activityId || !councilId || !scorerId) return;
     const draft = state.councilLocalDrafts?.[sid];
     if (!draft) return;
+    const scoreKey = `${activityId}_${councilId}_${sid}_${scorerId}`;
+    const existing = state.councilScores?.[scoreKey] || {};
+    const mergedComponents = (draft.components && Object.keys(draft.components).length > 0)
+      ? { ...(existing.components || {}), ...draft.components }
+      : { ...(existing.components || {}) };
     const payload = {
       value: draft.value ?? '',
       comment: draft.comment ?? '',
-      components: draft.components || {},
+      components: mergedComponents,
       updatedAt: new Date().toISOString()
     };
     localStorage.setItem(getCouncilDraftStorageKey(roundId, activityId, councilId, scorerId, sid), JSON.stringify(payload));
@@ -416,7 +419,9 @@ async function persistCouncilDraftToFirestore(sid) {
   const mode = act.scoringConfig?.mode || 'numeric';
   const rawVal = draft.value !== undefined ? draft.value : (existing.value ?? '');
   const rawComment = draft.comment !== undefined ? draft.comment : (existing.comment ?? '');
-  const components = draft.components !== undefined ? draft.components : (existing.components || {});
+  const components = (draft.components && Object.keys(draft.components).length > 0)
+    ? { ...(existing.components || {}), ...draft.components }
+    : { ...(existing.components || {}) };
   const hasVal = rawVal !== '' && rawVal !== null && rawVal !== undefined;
   const hasComp = Object.keys(components).length > 0;
   const hasComment = String(rawComment || '').trim().length > 0;
@@ -574,8 +579,8 @@ window.saveCurrentScore = async function(isCompleted) {
       { id: 'crit_pres', key: 'presentation', label: 'Trình bày', maxScore: 1 }
     ];
 
-    // Read current components
-    components = state.councilLocalDrafts?.[sid]?.components || state.councilScores?.[scoreKey]?.components || {};
+    // Read current components (preserve existing saved components on reopen/edit)
+    components = { ...(state.councilScores?.[scoreKey]?.components || {}), ...(state.councilLocalDrafts?.[sid]?.components || {}) };
     rubric.forEach(crit => {
       const inp = document.getElementById(`cws-rubric-input-${crit.key}`);
       if (inp && inp.value !== '' && !isNaN(Number(inp.value))) {
@@ -746,7 +751,12 @@ window.reopenCurrentScore = async function() {
   const existing = state.councilScores?.[scoreKey];
   if (!existing) return;
 
-  const draftScore = { ...existing, status: 'draft', updatedAt: new Date().toISOString() };
+  const draftScore = {
+    ...existing,
+    components: existing.components ? { ...existing.components } : undefined,
+    status: 'draft',
+    updatedAt: new Date().toISOString()
+  };
 
   try {
     const decRef = doc(db, 'graduationRounds', roundId, 'reviewDecisions', scoreKey);
@@ -757,6 +767,13 @@ window.reopenCurrentScore = async function() {
     return;
   }
   state.councilScores[scoreKey] = draftScore;
+  state.councilLocalDrafts = state.councilLocalDrafts || {};
+  state.councilLocalDrafts[sid] = {
+    value: draftScore.value ?? '',
+    comment: draftScore.comment ?? '',
+    components: draftScore.components ? { ...draftScore.components } : {}
+  };
+  persistCouncilDraftToStorage(sid);
 
   renderCouncilStudentList();
   renderScoringSection();
@@ -979,7 +996,24 @@ function renderScorersProgress() {
     const memberCanScore = (assigned?.canScore !== undefined) ? Boolean(assigned.canScore) : (s.canScore !== false);
     const scorerId = getCouncilMemberScorerId(assigned);
     const scoreKey = scorerId ? `${activityId}_${councilId}_${sid}_${scorerId}` : null;
-    const score = scoreKey ? state.councilScores?.[scoreKey] : null;
+    const scoreKeyEmail = assigned?.memberEmail ? `${activityId}_${councilId}_${sid}_${String(assigned.memberEmail).toLowerCase().trim()}` : null;
+    const scoreKeyMemberId = assigned?.memberId ? `${activityId}_${councilId}_${sid}_${String(assigned.memberId).trim()}` : null;
+    let score = (scoreKey ? state.councilScores?.[scoreKey] : null)
+      || (scoreKeyEmail ? state.councilScores?.[scoreKeyEmail] : null)
+      || (scoreKeyMemberId ? state.councilScores?.[scoreKeyMemberId] : null)
+      || (scoreKey ? targetRound?.councilScores?.[scoreKey] : null)
+      || (scoreKeyEmail ? targetRound?.councilScores?.[scoreKeyEmail] : null)
+      || null;
+    if (!score && state.councilScores) {
+      score = Object.values(state.councilScores).find(item =>
+        item && item.studentId === sid && item.councilId === councilId && (
+          (scorerId && item.scorerId === scorerId) ||
+          (assigned?.memberEmail && String(item.scorerEmail || item.decidedBy || '').toLowerCase() === String(assigned.memberEmail).toLowerCase()) ||
+          (assigned?.memberId && item.scorerId === assigned.memberId) ||
+          item.slotKey === s.key
+        )
+      ) || null;
+    }
 
     const isMandatory = (s.type === 'mandatory');
     if (memberCanScore && isMandatory && isAssigned) {
@@ -994,7 +1028,7 @@ function renderScorersProgress() {
     // Before 'ended': Only see score value if Admin or own score. Chair CANNOT see others.
     // Once 'ended' or 'finalized': Chair AND Secretary see all scores in their own council!
     const isOwnScore = (scorerId && (scorerId === myUserId || (assigned?.memberEmail && assigned.memberEmail.toLowerCase() === (getEffectiveActor().email || '').toLowerCase())));
-    const canSeeValue = (auth.isAdmin || isOwnScore || (isCouncilEnded && (auth.isChair || auth.isSecretary)));
+    const canSeeValue = (auth.isAdmin || auth.isChair || isOwnScore || (isCouncilEnded && auth.isSecretary));
 
     let statusPill = '<span class="text-slate-400 font-mono text-xs">— Chưa chấm</span>';
     if (!memberCanScore) {

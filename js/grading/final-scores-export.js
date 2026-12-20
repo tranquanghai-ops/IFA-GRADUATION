@@ -67,8 +67,122 @@ window.exportRoundSummaryToExcel = function() {
   const mode = document.querySelector('input[name="export_scores_mode"]:checked')?.value || 'selected';
   const wb = XLSX.utils.book_new();
 
-  // 1. TONG_KET SHEET
+  // 0. DIEM_TONG_KET_TM SHEET (matches Excel template "ĐIỂM TỔNG + TM" with live Excel formulas)
   const ranking = computeRoundRanking(roundId);
+  const allExportStudents = ranking.rankedStudents.concat(ranking.incompleteStudents);
+  const defenseActs = (targetRound.activities || []).filter(a => {
+    if (!a.councilEnabled || !Array.isArray(a.councils) || a.councils.length === 0) return false;
+    const text = `${a.title || ''} ${a.name || ''} ${a.slug || ''}`.toLowerCase();
+    return a.scoringConfig?.mode === 'defense_rubric' || ((a.activityType === 'defense' || text.includes('bảo vệ') || text.includes('bao ve')) && !text.includes('sơ khảo') && !text.includes('so khao') && !text.includes('duyệt') && !text.includes('duyet'));
+  });
+  const finalDefenseAct = defenseActs[defenseActs.length - 1] || null;
+
+  const lookupDefenseMembers = (sid) => {
+    if (!finalDefenseAct) return { councilName: '', chair: '', member: '', secretary: '' };
+    const asgn = (finalDefenseAct.councilStudentAssignments || []).find(a => String(a.studentId) === String(sid));
+    if (!asgn) return { councilName: '', chair: '', member: '', secretary: '' };
+    const council = (finalDefenseAct.councils || []).find(c => c.id === asgn.councilId);
+    if (!council) return { councilName: '', chair: '', member: '', secretary: '' };
+    const membersBySlot = council.membersBySlot || {};
+    const slots = getCouncilMemberSlots(council, finalDefenseAct);
+    const getScoreForRole = (roleKeys) => {
+      const slot = slots.find(s => roleKeys.includes(String(s.key || '').toLowerCase()) || roleKeys.includes(String(membersBySlot[s.key]?.role || '').toLowerCase()));
+      if (!slot) return '';
+      const assigned = membersBySlot[slot.key];
+      const scorerId = getCouncilMemberScorerId(assigned);
+      const key1 = scorerId ? `${finalDefenseAct.id}_${council.id}_${sid}_${scorerId}` : null;
+      const key2 = assigned?.memberEmail ? `${finalDefenseAct.id}_${council.id}_${sid}_${String(assigned.memberEmail).toLowerCase().trim()}` : null;
+      let sc = (key1 ? state.councilScores?.[key1] : null) || (key2 ? state.councilScores?.[key2] : null) || (key1 ? targetRound?.councilScores?.[key1] : null) || null;
+      if (!sc && state.councilScores) {
+        sc = Object.values(state.councilScores).find(item =>
+          item && String(item.studentId) === String(sid) && item.councilId === council.id && (
+            (scorerId && item.scorerId === scorerId) ||
+            (assigned?.memberEmail && String(item.scorerEmail || item.decidedBy || '').toLowerCase() === String(assigned.memberEmail).toLowerCase()) ||
+            item.slotKey === slot.key
+          )
+        ) || null;
+      }
+      const v = sc?.value;
+      return (v !== undefined && v !== null && v !== '' && !isNaN(Number(v))) ? Number(v) : (v ?? '');
+    };
+    return {
+      councilName: council.name || '',
+      chair: getScoreForRole(['chair', 'chu_tich', 'chủ tịch']),
+      member: getScoreForRole(['member', 'member_1', 'uy_vien', 'ủy viên']),
+      secretary: getScoreForRole(['secretary', 'thu_ky', 'thư ký'])
+    };
+  };
+
+  const tkTmAoa = [
+    [`TỔNG KẾT ĐIỂM HỘI ĐỒNG BẢO VỆ ĐỒ ÁN TỐT NGHIỆP — ${targetRound.title || targetRound.id}`],
+    [],
+    ['TT', 'MSSV', 'HỌ VÀ TÊN', 'ĐỀ TÀI', 'PHẦN LÝ LUẬN', '', '', '', '', 'HỘI ĐỒNG', 'PHẦN THIẾT KẾ', '', '', '', '', 'NCKH', 'TỔNG KẾT ĐIỂM'],
+    ['', '', '', '', 'GVHD', 'ĐIỂM TM GVHD', 'GVPB', 'ĐIỂM TM GVPB', 'TBC ĐIỂM LÝ LUẬN', '', 'ĐIỂM GVHD (TK)', 'CHỦ TỊCH HĐ', 'ỦY VIÊN HĐ', 'THƯ KÝ HĐ', 'TBC ĐIỂM THIẾT KẾ', '', '']
+  ];
+  const tkTmFormulas = [];
+  allExportStudents.forEach((st, idx) => {
+    const sObj = findStudentInRound(st.studentId) || {};
+    const topicTitle = (typeof window.getOfficialApprovedTopicTitle === 'function')
+      ? window.getOfficialApprovedTopicTitle(sObj, sObj.topicTitle || '')
+      : (sObj.topicTitle || '');
+    const gvhdName = formatStudentSupervisorsForDisplay(sObj);
+    const tmHd = targetRound.thesisScores?.[st.studentId]?.hd?.score;
+    const tmPb = targetRound.thesisScores?.[st.studentId]?.pb?.score;
+    const gvpbName = targetRound.thesisScores?.[st.studentId]?.pb?.scorerName || sObj.reviewerName || '';
+    const gvhdTk = targetRound.supervisorScores?.[st.studentId]?.score;
+    const def = lookupDefenseMembers(st.studentId);
+    const nckhVal = sObj.nckhBonus ?? targetRound.nckhScores?.[st.studentId] ?? '';
+    const excelRow = idx + 5; // 1-indexed Excel row
+    tkTmAoa.push([
+      idx + 1,
+      sanitizeExcelCell(st.studentId),
+      sanitizeExcelCell(st.fullName),
+      sanitizeExcelCell(topicTitle || ''),
+      sanitizeExcelCell(gvhdName || ''),
+      (tmHd !== undefined && tmHd !== null && tmHd !== '' && !isNaN(Number(tmHd))) ? Number(tmHd) : '',
+      sanitizeExcelCell(gvpbName || ''),
+      (tmPb !== undefined && tmPb !== null && tmPb !== '' && !isNaN(Number(tmPb))) ? Number(tmPb) : '',
+      '', // I: TBC Lý luận (formula below)
+      sanitizeExcelCell(def.councilName || ''),
+      (gvhdTk !== undefined && gvhdTk !== null && gvhdTk !== '' && !isNaN(Number(gvhdTk))) ? Number(gvhdTk) : '',
+      def.chair,
+      def.member,
+      def.secretary,
+      '', // O: TBC Thiết kế (formula below)
+      (nckhVal !== '' && !isNaN(Number(nckhVal))) ? Number(nckhVal) : '',
+      ''  // Q: Tổng kết điểm (formula below)
+    ]);
+    tkTmFormulas.push({ r: excelRow - 1, c: 8, f: `IF(COUNT(F${excelRow},H${excelRow})>0,AVERAGE(F${excelRow},H${excelRow}),"")` });
+    tkTmFormulas.push({ r: excelRow - 1, c: 14, f: `IF(COUNT(K${excelRow}:N${excelRow})>0,AVERAGE(K${excelRow}:N${excelRow}),"")` });
+    tkTmFormulas.push({ r: excelRow - 1, c: 16, f: `IF(AND(I${excelRow}<>"",O${excelRow}<>""),(((O${excelRow}*2)+I${excelRow})/3)+IF(ISNUMBER(P${excelRow}),P${excelRow},0),"")` });
+  });
+  const wsTkTm = XLSX.utils.aoa_to_sheet(tkTmAoa);
+  tkTmFormulas.forEach(fm => {
+    const addr = XLSX.utils.encode_cell({ r: fm.r, c: fm.c });
+    wsTkTm[addr] = { t: 'n', f: fm.f };
+  });
+  wsTkTm['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 16 } },
+    { s: { r: 2, c: 0 }, e: { r: 3, c: 0 } },
+    { s: { r: 2, c: 1 }, e: { r: 3, c: 1 } },
+    { s: { r: 2, c: 2 }, e: { r: 3, c: 2 } },
+    { s: { r: 2, c: 3 }, e: { r: 3, c: 3 } },
+    { s: { r: 2, c: 4 }, e: { r: 2, c: 8 } },
+    { s: { r: 2, c: 9 }, e: { r: 3, c: 9 } },
+    { s: { r: 2, c: 10 }, e: { r: 2, c: 14 } },
+    { s: { r: 2, c: 15 }, e: { r: 3, c: 15 } },
+    { s: { r: 2, c: 16 }, e: { r: 3, c: 16 } }
+  ];
+  wsTkTm['!cols'] = [
+    { wch: 5 }, { wch: 12 }, { wch: 24 }, { wch: 40 },
+    { wch: 24 }, { wch: 13 }, { wch: 24 }, { wch: 13 }, { wch: 14 },
+    { wch: 10 },
+    { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 14 },
+    { wch: 8 }, { wch: 14 }
+  ];
+  XLSX.utils.book_append_sheet(wb, wsTkTm, 'DIEM_TONG_KET_TM');
+
+  // 1. TONG_KET SHEET
   const tongKetData = [
     ['STT', 'MSSV', 'Họ và tên', 'GVHD', 'Điểm GVHD', 'TM HD', 'TM PB', 'TM Final', 'Điểm Bảo vệ', 'Điểm Tổng kết', 'Hạng', 'Danh hiệu']
   ];

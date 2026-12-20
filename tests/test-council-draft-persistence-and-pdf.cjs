@@ -26,9 +26,9 @@ test('=== COUNCIL DRAFT PERSISTENCE, CHAIR/SECRETARY VISIBILITY & PDF EXPORT ===
     assert.ok(rulesCode.includes('isCouncilMember(resource.data.activityId, resource.data.councilId, email())'));
   });
 
-  await t.test('3. Secretary sees scores after council ends without calibration rights', () => {
+  await t.test('3. Chair sees scores live and Secretary sees scores after council ends without calibration rights', () => {
     assert.ok(scoringCode.includes('const isChairAdminOrEndedSecretary = Boolean(auth?.isAdmin || auth?.isChair || (isCouncilEnded && auth?.isSecretary));'));
-    assert.ok(scoringCode.includes('(isCouncilEnded && (auth.isChair || auth.isSecretary))'));
+    assert.ok(scoringCode.includes('auth.isAdmin || auth.isChair || isOwnScore || (isCouncilEnded && auth.isSecretary)'));
     assert.ok(defenseCode.includes('if (!isAdmin && !isChair && !(isSecretary && isEndedOrFinalized))'));
     assert.ok(defenseCode.includes('const canCalibrate = Boolean(isAdmin || isChair);'));
   });

@@ -101,11 +101,13 @@ async function loadRounds() {
           round.eligibleStudentsCount = eligibleSnap.size;
           round.registrationsCount = registrationsSnap ? registrationsSnap.size : 0;
           const rawSups1 = supervisorsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+          const activeRawSups1 = rawSups1.filter(d => d.active !== false && d.isActive !== false && d.status !== 'inactive' && d.status !== 'removed');
           const validRoundSups = (typeof filterRoundSupervisorsList === 'function')
-            ? filterRoundSupervisorsList(rawSups1)
-            : (window.filterRoundSupervisorsList ? window.filterRoundSupervisorsList(rawSups1) : rawSups1.filter(d => !d.isAuthIndex && !(d.id.includes('@') && d.supervisorId && d.supervisorId !== d.id)));
-          round.supervisorCount = validRoundSups.length;
-          round.supervisorsCount = validRoundSups.length;
+            ? filterRoundSupervisorsList(activeRawSups1)
+            : (window.filterRoundSupervisorsList ? window.filterRoundSupervisorsList(activeRawSups1) : activeRawSups1.filter(d => !d.isAuthIndex && !(d.id.includes('@') && d.supervisorId && d.supervisorId !== d.id)));
+          const uniqueSupIds1 = new Set(validRoundSups.map(d => String(d.supervisorId || d.supervisorMasterId || d.email || d.id).trim().toLowerCase()).filter(Boolean));
+          round.supervisorCount = uniqueSupIds1.size;
+          round.supervisorsCount = uniqueSupIds1.size;
         } catch (error) {
           console.warn(`[Rounds] Could not hydrate assignment count for ${round.id}:`, error);
         }
@@ -260,11 +262,13 @@ async function refreshRoundCardMetrics(roundId) {
     round.eligibleStudentsCount = eligibleSnap.size;
     round.registrationsCount = registrationsSnap ? registrationsSnap.size : 0;
     const rawSups2 = supervisorsSnap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const activeRawSups2 = rawSups2.filter(d => d.active !== false && d.isActive !== false && d.status !== 'inactive' && d.status !== 'removed');
     const validRoundSups2 = (typeof filterRoundSupervisorsList === 'function')
-      ? filterRoundSupervisorsList(rawSups2)
-      : (window.filterRoundSupervisorsList ? window.filterRoundSupervisorsList(rawSups2) : rawSups2.filter(d => !d.isAuthIndex && !(d.id.includes('@') && d.supervisorId && d.supervisorId !== d.id)));
-    round.supervisorCount = validRoundSups2.length;
-    round.supervisorsCount = validRoundSups2.length;
+      ? filterRoundSupervisorsList(activeRawSups2)
+      : (window.filterRoundSupervisorsList ? window.filterRoundSupervisorsList(activeRawSups2) : activeRawSups2.filter(d => !d.isAuthIndex && !(d.id.includes('@') && d.supervisorId && d.supervisorId !== d.id)));
+    const uniqueSupIds2 = new Set(validRoundSups2.map(d => String(d.supervisorId || d.supervisorMasterId || d.email || d.id).trim().toLowerCase()).filter(Boolean));
+    round.supervisorCount = uniqueSupIds2.size;
+    round.supervisorsCount = uniqueSupIds2.size;
     round.assignedCount = assignedStudentIds.size;
     round.officialAssignmentsCount = officialSnap.size;
     // The round card may still hold the pre-publication review state. Only copy

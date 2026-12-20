@@ -260,27 +260,35 @@ async function checkStudentEligibilityAndRegistration(roundId) {
       if (journeyCard) journeyCard.classList.remove('hidden');
     } else {
       state.isEligible = false;
+      state.isForceStopped = isForceStopped;
       state.eligibilityState = 'not_eligible';
       if (nonEligibleAlert) {
         nonEligibleAlert.classList.remove('hidden');
         const h3 = nonEligibleAlert.querySelector('h3');
         const p = nonEligibleAlert.querySelector('p');
-        if (h3) h3.textContent = 'Bạn chưa có trong danh sách sinh viên đủ điều kiện đăng ký Đồ án tốt nghiệp đợt này.';
-        if (p) p.textContent = 'Tài khoản của bạn hiện chưa được ghi nhận trong danh sách sinh viên chính thức của đợt tốt nghiệp này. Nếu bạn thuộc đối tượng làm ĐATN hoặc cần hỗ trợ kiểm tra điều kiện, vui lòng liên hệ Văn phòng Khoa để được giải quyết.';
         const selfJoinDiv = document.getElementById('non-eligible-self-join-action');
-        if (selfJoinDiv) {
-          if (roundData?.allowSelfJoin === true && !roundData?.isClosed && !roundData?.isHidden && roundData?.status !== 'closed') {
-            selfJoinDiv.classList.remove('hidden');
-            const btn = document.getElementById('btn-self-join-from-alert');
-            if (btn) {
-              btn.onclick = () => {
-                if (typeof window.openStudentConfirmJoinModal === 'function') {
-                  window.openStudentConfirmJoinModal(roundData);
-                }
-              };
+        if (isForceStopped) {
+          const stopReason = elDoc?.data()?.forceStopReason || 'Admin buộc dừng tham gia đợt.';
+          if (h3) h3.textContent = 'Tài khoản của bạn đã bị buộc dừng tham gia đợt Đồ án tốt nghiệp này.';
+          if (p) p.textContent = `Lý do: ${stopReason} Mọi thắc mắc hoặc yêu cầu mở lại, vui lòng liên hệ Văn phòng Khoa để được hỗ trợ.`;
+          if (selfJoinDiv) selfJoinDiv.classList.add('hidden');
+        } else {
+          if (h3) h3.textContent = 'Bạn chưa có trong danh sách sinh viên đủ điều kiện đăng ký Đồ án tốt nghiệp đợt này.';
+          if (p) p.textContent = 'Tài khoản của bạn hiện chưa được ghi nhận trong danh sách sinh viên chính thức của đợt tốt nghiệp này. Nếu bạn thuộc đối tượng làm ĐATN hoặc cần hỗ trợ kiểm tra điều kiện, vui lòng liên hệ Văn phòng Khoa để được giải quyết.';
+          if (selfJoinDiv) {
+            if (roundData?.allowSelfJoin === true && !roundData?.isClosed && !roundData?.isHidden && roundData?.status !== 'closed') {
+              selfJoinDiv.classList.remove('hidden');
+              const btn = document.getElementById('btn-self-join-from-alert');
+              if (btn) {
+                btn.onclick = () => {
+                  if (typeof window.openStudentConfirmJoinModal === 'function') {
+                    window.openStudentConfirmJoinModal(roundData);
+                  }
+                };
+              }
+            } else {
+              selfJoinDiv.classList.add('hidden');
             }
-          } else {
-            selfJoinDiv.classList.add('hidden');
           }
         }
       }

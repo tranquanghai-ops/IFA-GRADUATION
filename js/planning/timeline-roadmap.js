@@ -341,11 +341,22 @@ window.loadStudentRoundActivities = async function(roundId) {
 
   const mainItems = [];
   const collapsedPastItems = [];
+  const THREE_DAYS_MS = 3 * 24 * 60 * 60 * 1000;
+  const nowMs = Date.now();
+  const isPastMoreThan3Days = (act) => {
+    const endRaw = act.endAt || act.startAt;
+    if (!endRaw) return false;
+    const endDate = endRaw.toDate ? endRaw.toDate() : new Date(endRaw);
+    if (isNaN(endDate.getTime())) return false;
+    return (nowMs - endDate.getTime()) > THREE_DAYS_MS;
+  };
+  let hiddenByRuleCount = 0;
 
   visible.forEach(act => {
     const status = getActivityStatus(act);
-    const isExpiredAndHidden = (status === 'past' && act.showAfterExpired === false && !state.showAllActivities);
-    if (isExpiredAndHidden) {
+    const shouldCollapse = (status === 'past' && (act.showAfterExpired === false || isPastMoreThan3Days(act)));
+    if (shouldCollapse) hiddenByRuleCount++;
+    if (shouldCollapse && !state.showAllActivities) {
       collapsedPastItems.push(act);
     } else {
       mainItems.push(act);
@@ -355,13 +366,13 @@ window.loadStudentRoundActivities = async function(roundId) {
   if (actionWrap) {
     if (collapsedPastItems.length > 0) {
       actionWrap.innerHTML = `
-        <button type="button" onclick="toggleStudentTimelineViewAll()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5">
+        <button type="button" onclick="toggleStudentTimelineViewAll()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer">
           <span>👁️ Xem toàn bộ (${visible.length})</span>
         </button>
       `;
-    } else if (state.showAllActivities && visible.length > mainItems.length) {
+    } else if (state.showAllActivities && hiddenByRuleCount > 0) {
       actionWrap.innerHTML = `
-        <button type="button" onclick="toggleStudentTimelineViewAll()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5">
+        <button type="button" onclick="toggleStudentTimelineViewAll()" class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl font-bold text-xs transition-colors flex items-center gap-1.5 cursor-pointer">
           <span>▲ Thu gọn mốc đã qua</span>
         </button>
       `;

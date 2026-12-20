@@ -880,11 +880,33 @@ function getRoundAllStudents(optRoundId = null) {
 
   const targetRound = (state.rounds || []).find(r => r.id === roundId) || state.activeRound;
   const studentMap = new Map();
+  const forceStoppedIds = new Set();
+
+  const collectForceStopped = (list) => {
+    if (!Array.isArray(list)) return;
+    list.forEach(s => {
+      if (s && s.forceStopped === true) {
+        const sid = String(s.studentId || s.mssv || s.id || '').trim().toUpperCase();
+        if (sid) forceStoppedIds.add(sid);
+      }
+    });
+  };
+  collectForceStopped(state.councilStudentsByRound?.[roundId]);
+  collectForceStopped(targetRound?.councilStudents);
+  collectForceStopped(targetRound?.eligibleStudents);
+  if (state.selectedRoundId === roundId || state.activeRound?.id === roundId) {
+    collectForceStopped(state.eligibleStudents);
+  }
+  if (state.adminReviewData?.roundId === roundId) {
+    collectForceStopped(state.adminReviewData?.registrations);
+  }
+  collectForceStopped(targetRound?.registrations);
 
   const addStudent = (s) => {
     if (!s) return;
     const sid = String(s.studentId || s.mssv || s.id || '').trim();
     if (!sid) return;
+    if (s.forceStopped === true || forceStoppedIds.has(sid.toUpperCase())) return;
     if (!studentMap.has(sid)) {
       studentMap.set(sid, {
         studentId: sid,
