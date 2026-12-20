@@ -589,9 +589,34 @@ window.renderPostCouncilSection = function() {
           </td>
         `;
       } else if (score?.status === 'draft') {
-        return `<td class="p-2 text-center font-mono text-amber-600 text-[10px]">● ${score.value !== '' && score.value !== undefined ? score.value : 'Nháp'} <span class="text-[9px]">(nháp)</span></td>`;
+        const canEnterForMissing = isAdmin || (canCalibrate && isEndedOrFinalized);
+        return `
+          <td class="p-2 text-center font-mono text-amber-600 text-[10px]">
+            <div class="flex flex-col items-center gap-0.5">
+              <span>● ${score.value !== '' && score.value !== undefined ? score.value : 'Nháp'} <span class="text-[9px]">(nháp)</span></span>
+              ${canEnterForMissing && scorerId ? `
+                <button type="button" onclick="openScoreCalibrationModal('${sid}', '${scorerId}', '${s.key}')" class="text-[10px] text-indigo-600 hover:underline font-bold mt-0.5" title="Nhập / chốt điểm thay GV">
+                  Nhập điểm
+                </button>
+              ` : ''}
+            </div>
+          </td>
+        `;
       }
 
+      const canEnterForMissing = isAdmin || (canCalibrate && isEndedOrFinalized);
+      if (canEnterForMissing && scorerId) {
+        return `
+          <td class="p-2 text-center">
+            <div class="flex flex-col items-center gap-0.5">
+              <span class="text-slate-400 font-mono text-[11px]">Chưa chấm</span>
+              <button type="button" onclick="openScoreCalibrationModal('${sid}', '${scorerId}', '${s.key}')" class="text-[10px] text-indigo-600 hover:underline font-bold mt-0.5" title="Admin nhập điểm thay GV chưa chấm">
+                Nhập điểm
+              </button>
+            </div>
+          </td>
+        `;
+      }
       return '<td class="p-2 text-center text-slate-400 font-mono text-[11px]">Chưa chấm</td>';
     }).join('');
 
@@ -861,6 +886,15 @@ window.saveInlineAdminDefenseComponentScore = async function(roundId, studentId,
   }
 };
 
+window.toggleCalibrationAbsent = function(isAbsent) {
+  const wrap = document.getElementById('calib-score-input-wrap');
+  const numInput = document.getElementById('calib-new-val');
+  const letterSelect = document.getElementById('calib-letter-select');
+  if (wrap) wrap.classList.toggle('opacity-50', Boolean(isAbsent));
+  if (numInput) numInput.disabled = Boolean(isAbsent);
+  if (letterSelect) letterSelect.disabled = Boolean(isAbsent);
+};
+
 window.openScoreCalibrationModal = function(studentId, scorerId, slotKey) {
   const { roundId, activityId, councilId, auth } = state.activeCouncilWorkspace || {};
   const targetRound = (state.rounds || []).find(r => r.id === roundId);
@@ -880,18 +914,69 @@ window.openScoreCalibrationModal = function(studentId, scorerId, slotKey) {
 
   const sObj = findStudentInRound(studentId);
   const sName = sObj?.fullName || sObj?.studentName || studentId;
-  const scoreKey = `${activityId}_${councilId}_${studentId}_${scorerId}`;
-  const score = state.councilScores?.[scoreKey];
   const assigned = council.membersBySlot?.[slotKey];
+  const scoreKey = `${activityId}_${councilId}_${studentId}_${scorerId}`;
+  const emailKey = assigned?.memberEmail
+    ? `${activityId}_${councilId}_${studentId}_${String(assigned.memberEmail).toLowerCase().trim()}` : null;
+  const score = state.councilScores?.[scoreKey] || (emailKey ? state.councilScores?.[emailKey] : null) || null;
+  const isExistingCompleted = score?.status === 'completed';
+  const curVal = (score?.value !== undefined && score.value !== null) ? String(score.value).trim() : '';
+  const isCurrentlyAbsent = curVal.toUpperCase() === 'V' || score?.isAbsent === true;
+  const mode = act.scoringConfig?.mode || 'numeric';
 
+  const titleEl = document.getElementById('calib-modal-title');
+  if (titleEl) {
+    titleEl.textContent = isExistingCompleted
+      ? 'Hiệu chỉnh Điểm Sau Hội đồng'
+      : 'Nhập Điểm Thay Thành Viên Hội đồng';
+  }
   document.getElementById('calib-student-id').value = studentId;
   document.getElementById('calib-scorer-id').value = scorerId;
   document.getElementById('calib-slot-key').value = slotKey;
   document.getElementById('calib-student-meta').textContent = `Sinh viên: ${sName} (${studentId})`;
   document.getElementById('calib-scorer-info').textContent = `${assigned?.memberName || scorerId} (${assigned?.role || slotKey})`;
-  document.getElementById('calib-current-val').textContent = (score?.value !== undefined && score.value !== null) ? score.value : '--';
-  document.getElementById('calib-new-val').value = (score?.value !== undefined && score.value !== null) ? score.value : '';
-  document.getElementById('calib-reason').value = '';
+  document.getElementById('calib-current-val').textContent = isCurrentlyAbsent ? 'V (Vắng mặt)' : (curVal || 'Chưa chấm');
+
+  const absentChk = document.getElementById('calib-is-absent');
+  if (absentChk) absentChk.checked = isCurrentlyAbsent;
+
+  const numWrap = document.getElementById('calib-numeric-wrap');
+  const letterWrap = document.getElementById('calib-letter-wrap');
+  const labelEl = document.getElementById('calib-new-val-label');
+  const numInput = document.getElementById('calib-new-val');
+  const letterSelect = document.getElementById('calib-letter-select');
+
+  if (mode === 'letter') {
+    if (numWrap) numWrap.classList.add('hidden');
+    if (letterWrap) letterWrap.classList.remove('hidden');
+    if (labelEl) labelEl.innerHTML = 'Điểm chữ mới <span class="text-rose-500">*</span>';
+    if (letterSelect) {
+      const rawOpts = (Array.isArray(act?.scoringConfig?.letterOptions) && act.scoringConfig.letterOptions.length > 0)
+        ? act.scoringConfig.letterOptions
+        : (typeof DEFAULT_LETTER_GRADE_SCALE !== 'undefined' ? DEFAULT_LETTER_GRADE_SCALE : (window.DEFAULT_LETTER_GRADE_SCALE || []));
+      const filteredOpts = rawOpts.filter(o => String(o.key || o.code || '').trim().toUpperCase() !== 'V');
+      letterSelect.innerHTML = `<option value="">-- Chọn điểm chữ --</option>` + filteredOpts.map(o => {
+        const code = String(o.key || o.code || '').trim();
+        const num = (typeof o.numericValue === 'number' && !isNaN(o.numericValue)) ? ` (${o.numericValue}đ)` : '';
+        return `<option value="${escapeHtml(code)}">${escapeHtml(code)}${num}</option>`;
+      }).join('');
+      letterSelect.value = isCurrentlyAbsent ? '' : curVal;
+    }
+  } else {
+    if (numWrap) numWrap.classList.remove('hidden');
+    if (letterWrap) letterWrap.classList.add('hidden');
+    if (labelEl) labelEl.innerHTML = 'Điểm mới sau hiệu chỉnh (0 – 10) <span class="text-rose-500">*</span>';
+    if (numInput) numInput.value = isCurrentlyAbsent ? '' : curVal;
+  }
+
+  window.toggleCalibrationAbsent(isCurrentlyAbsent);
+  const reasonEl = document.getElementById('calib-reason');
+  if (reasonEl) {
+    reasonEl.value = '';
+    reasonEl.placeholder = isExistingCompleted
+      ? 'Ghi rõ lý do điều chỉnh điểm sau thảo luận hội đồng...'
+      : 'Ghi rõ lý do Admin nhập điểm thay (VD: GV chưa kịp chấm)...';
+  }
 
   document.getElementById('modal-score-calibration')?.classList.remove('hidden');
 };
@@ -920,14 +1005,22 @@ window.saveScoreCalibration = async function() {
   const studentId = document.getElementById('calib-student-id')?.value;
   const scorerId = document.getElementById('calib-scorer-id')?.value;
   const slotKey = document.getElementById('calib-slot-key')?.value;
-  const newValStr = document.getElementById('calib-new-val')?.value;
+  const isAbsentChecked = Boolean(document.getElementById('calib-is-absent')?.checked);
+  const mode = act.scoringConfig?.mode || 'numeric';
+  const newValStr = isAbsentChecked
+    ? 'V'
+    : (mode === 'letter'
+      ? (document.getElementById('calib-letter-select')?.value ?? document.getElementById('calib-new-val')?.value)
+      : document.getElementById('calib-new-val')?.value);
   const reason = document.getElementById('calib-reason')?.value?.trim();
 
-  const mode = act.scoringConfig?.mode || 'numeric';
   let newVal = newValStr;
   let numericVal = null;
 
-  if (mode === 'letter') {
+  if (isAbsentChecked) {
+    newVal = 'V';
+    numericVal = null;
+  } else if (mode === 'letter') {
     if (String(newValStr || '').trim().toUpperCase() === 'V') {
       newVal = 'V';
       numericVal = null;
@@ -979,18 +1072,24 @@ window.saveScoreCalibration = async function() {
   const sObj = findStudentInRound(studentId);
   const sName = sObj?.fullName || sObj?.studentName || studentId;
 
+  const isNewAbsent = isAbsentChecked || String(newVal || '').trim().toUpperCase() === 'V';
   // Update score record
   const updatedScore = {
     ...existing,
+    roundId,
     activityId,
     councilId,
     studentId,
     scorerId,
+    scorerEmail: existing.scorerEmail || (assigned?.memberEmail ? String(assigned.memberEmail).toLowerCase().trim() : ''),
+    scorerName: existing.scorerName || assigned?.memberName || scorerId,
     slotKey,
     value: newVal,
+    isAbsent: isNewAbsent,
     ...(mode === 'letter' ? { selectedLetterCode: newVal, selectedLetterNumericValue: numericVal, numericValue: numericVal } : { numericValue: numericVal }),
     status: 'completed',
     adjusted: true,
+    enteredByAdmin: existing.enteredByAdmin || auth.isAdmin,
     adjustments: [
       ...(existing.adjustments || []),
       {
