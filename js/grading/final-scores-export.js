@@ -91,10 +91,34 @@ window.exportRoundSummaryToExcel = async function() {
       return;
     }
 
-    // Hydrate reviewDecisions for this round so council member scores are always present in Excel export
+    // Hydrate reviewDecisions, officialAssignments & assignmentDrafts so council scores and GVHD names are always current from Firestore
+    const sysGvhdMap = new Map();
+    const recordSysGvhd = (sid, docData) => {
+      if (!sid || !docData) return;
+      const key = String(sid).trim().toUpperCase();
+      const officials = getOfficialSupervisors(docData) || [];
+      let name = '';
+      if (officials.length > 0) {
+        name = officials.map(o => o.supervisorName || o.name || o.fullName).filter(Boolean).join('; ');
+      }
+      if (!name) {
+        name = docData.acceptedSupervisorName || docData.assignedSupervisorName || docData.supervisorName || docData.finalSupervisorName || '';
+      }
+      if (!name && docData.officialSupervisor) {
+        name = docData.officialSupervisor.supervisorName || docData.officialSupervisor.name || docData.officialSupervisor.fullName || '';
+      }
+      const cleaned = String(name || '').replace(/^GVHD:\s*/i, '').trim();
+      if (cleaned && !/chưa phân công/i.test(cleaned) && !sysGvhdMap.has(key)) {
+        sysGvhdMap.set(key, cleaned);
+      }
+    };
     try {
       state.councilScores = state.councilScores || {};
-      const decSnap = await getDocs(collection(db, 'graduationRounds', roundId, 'reviewDecisions'));
+      const [decSnap, offSnap, draftSnap] = await Promise.all([
+        getDocs(collection(db, 'graduationRounds', roundId, 'reviewDecisions')),
+        getDocs(collection(db, 'graduationRounds', roundId, 'officialAssignments')).catch(() => null),
+        getDocs(collection(db, 'graduationRounds', roundId, 'assignmentDrafts')).catch(() => null)
+      ]);
       if (decSnap && !decSnap.empty) {
         decSnap.docs.forEach(d => {
           const data = d.data();
@@ -103,8 +127,14 @@ window.exportRoundSummaryToExcel = async function() {
           state.councilScores[`${data.activityId}_${data.councilId}_${data.studentId}_${resolvedScorer}`] = data;
         });
       }
+      if (offSnap && !offSnap.empty) {
+        offSnap.docs.forEach(d => recordSysGvhd(d.data()?.studentId || d.data()?.mssv || d.id, d.data()));
+      }
+      if (draftSnap && !draftSnap.empty) {
+        draftSnap.docs.forEach(d => recordSysGvhd(d.data()?.studentId || d.data()?.mssv || d.id, d.data()));
+      }
     } catch (e) {
-      console.warn('[exportRoundSummaryToExcel] Could not hydrate reviewDecisions:', e?.message || e);
+      console.warn('[exportRoundSummaryToExcel] Could not hydrate Firestore subcollections:', e?.message || e);
     }
 
     const mode = document.querySelector('input[name="export_scores_mode"]:checked')?.value || 'selected';
@@ -138,7 +168,11 @@ window.exportRoundSummaryToExcel = async function() {
       }
     }
   };
-  const cleanGvhdName = (rawName, tmHdObj) => {
+  const cleanGvhdName = (rawName, tmHdObj, studentId = null) => {
+    if (studentId) {
+      const fromSys = sysGvhdMap.get(String(studentId).trim().toUpperCase());
+      if (fromSys) return fromSys;
+    }
     const cleaned = String(rawName || '').replace(/^GVHD:\s*/i, '').trim();
     if (!cleaned || /chưa phân công/i.test(cleaned)) {
       return String(tmHdObj?.submittedByName || tmHdObj?.scorerName || '').trim();
@@ -221,7 +255,7 @@ window.exportRoundSummaryToExcel = async function() {
       : (sObj.topicTitle || '');
     const tmHdObj = targetRound.thesisScores?.[st.studentId]?.hd;
     const tmPbObj = targetRound.thesisScores?.[st.studentId]?.pb;
-    const gvhdName = cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj);
+    const gvhdName = cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj, st.studentId);
     const tmHd = tmHdObj?.score;
     const tmPb = tmPbObj?.score;
     const gvpbName = tmPbObj?.reviewerName || tmPbObj?.submittedByName || tmPbObj?.scorerName || sObj.reviewerName || '';
@@ -366,7 +400,7 @@ window.exportRoundSummaryToExcel = async function() {
           const topic = (typeof window.getOfficialApprovedTopicTitle === 'function')
             ? window.getOfficialApprovedTopicTitle(sObj, sObj.topicTitle || '')
             : (sObj.topicTitle || '');
-          const gvhd = cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), targetRound.thesisScores?.[sid]?.hd);
+          const gvhd = cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), targetRound.thesisScores?.[sid]?.hd, sid);
 
           const key1 = scorerId ? `${finalDefenseAct.id}_${council.id}_${sid}_${scorerId}` : null;
           const key2 = assigned?.memberEmail ? `${finalDefenseAct.id}_${council.id}_${sid}_${String(assigned.memberEmail).toLowerCase().trim()}` : null;
@@ -410,13 +444,20 @@ window.exportRoundSummaryToExcel = async function() {
       wsD['!cols'] = isRubric
         ? [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, ...rubric.map(() => ({ wch: 14 })), { wch: 12 }, { wch: 28 }]
         : [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, { wch: 12 }, { wch: 28 }];
+      wsD['!rows'] = [];
       for (let r = 0; r < dAoa.length; r++) {
-        if (!dAoa[r] || dAoa[r].length === 0) continue;
+        if (!dAoa[r] || dAoa[r].length === 0) {
+          wsD['!rows'][r] = { hpt: 12 };
+          continue;
+        }
         if (dBannerRows.includes(r)) {
+          wsD['!rows'][r] = { hpt: 24 };
           styleRange(wsD, r, 0, r, totalDetailCols - 1, makeStyle({ bold: true, size: 11, fill: 'FFC000', align: 'left' }));
         } else if (dHeaderRows.includes(r)) {
+          wsD['!rows'][r] = { hpt: 30 };
           styleRange(wsD, r, 0, r, totalDetailCols - 1, makeStyle({ bold: true, size: 10, fill: 'E2E8F0', align: 'center' }));
         } else {
+          wsD['!rows'][r] = { hpt: 22 };
           styleRange(wsD, r, 0, r, totalDetailCols - 1, makeStyle({ size: 10, align: 'left' }));
           styleRange(wsD, r, 0, r, 1, makeStyle({ size: 10, align: 'center' }));
           const numStart = 5;
@@ -424,6 +465,8 @@ window.exportRoundSummaryToExcel = async function() {
           for (let c = numStart; c <= numEnd; c++) {
             styleRange(wsD, r, c, r, c, makeStyle({ bold: c === numEnd, size: 10, align: 'center', numFmt: '0.0' }));
           }
+          // Keep comment column single-line/compact (click cell to read full text)
+          styleRange(wsD, r, totalDetailCols - 1, r, totalDetailCols - 1, makeStyle({ size: 10, align: 'left', wrap: false }));
         }
       }
       const safeSheet = sanitizeSheetName(`CT_${council.name || council.id}`);
@@ -444,7 +487,7 @@ window.exportRoundSummaryToExcel = async function() {
       stt++,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj)),
+      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj, st.studentId)),
       st.components?.gvhd?.raw ?? '',
       tmHdObj?.score ?? '',
       targetRound.thesisScores?.[st.studentId]?.pb?.score ?? '',
@@ -464,7 +507,7 @@ window.exportRoundSummaryToExcel = async function() {
       stt++,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj)),
+      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj, st.studentId)),
       st.components?.gvhd?.raw ?? '',
       tmHdObj?.score ?? '',
       targetRound.thesisScores?.[st.studentId]?.pb?.score ?? '',
@@ -550,7 +593,7 @@ window.exportRoundSummaryToExcel = async function() {
     const sObj = findStudentInRound(st.studentId);
     const tmHdObj = targetRound.thesisScores?.[st.studentId]?.hd;
     const officials = getOfficialSupervisors(sObj) || [];
-    const primary = officials.find(o => o.role === 'primary')?.supervisorName || officials[0]?.supervisorName || cleanGvhdName('', tmHdObj);
+    const primary = officials.find(o => o.role === 'primary')?.supervisorName || officials[0]?.supervisorName || cleanGvhdName('', tmHdObj, st.studentId);
     const support = officials.filter(o => o.role === 'support').map(o => o.supervisorName).join(', ');
     gvhdData.push([
       gvStt++,
@@ -586,7 +629,7 @@ window.exportRoundSummaryToExcel = async function() {
       tmStt++,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tm?.hd)),
+      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tm?.hd, st.studentId)),
       sanitizeExcelCell(tm?.pb?.reviewerName || tm?.pb?.submittedByName || tm?.pb?.scorerName || ''),
       (tm?.hd?.status === 'completed') ? Number(tm.hd.score) : '',
       (tm?.pb?.status === 'completed') ? Number(tm.pb.score) : '',
@@ -640,26 +683,19 @@ window.exportRoundSummaryToExcel = async function() {
   }
   xlsxLib.utils.book_append_sheet(wb, wsBv, 'BAO_VE');
 
-  // 7. AUDIT SHEET
-  const logs = targetRound.auditLogs || [];
-  const auditData = [
-    ['Thời gian', 'Hành động', 'Mã Đợt / Hội đồng', 'Sinh viên', 'Người chấm', 'Điểm cũ', 'Điểm mới', 'Người thực hiện', 'Lý do']
-  ];
-  logs.forEach(l => {
-    auditData.push([
-      safeFmt24h(l.createdAt),
-      sanitizeExcelCell(l.action || 'calibration'),
-      sanitizeExcelCell(l.councilId || l.roundId || ''),
-      sanitizeExcelCell(l.studentName || l.studentId || ''),
-      sanitizeExcelCell(l.scorerName || ''),
-      l.originalValue ?? '',
-      l.newValue ?? '',
-      sanitizeExcelCell(l.adjustedByName || l.adjustedById || ''),
-      sanitizeExcelCell(l.reason || '')
-    ]);
-  });
-  const wsAudit = xlsxLib.utils.aoa_to_sheet(auditData);
-  xlsxLib.utils.book_append_sheet(wb, wsAudit, 'AUDIT');
+  // Reorder sheets: Council details -> SO_KHAO -> GVHD -> TM -> BAO_VE -> XEP_HANG -> TONG_KET -> DIEM_TONG_KET_TM (no AUDIT sheet)
+  const ctSheets = wb.SheetNames.filter(n => n.startsWith('CT_'));
+  const orderedNames = [
+    ...ctSheets,
+    'SO_KHAO',
+    'GVHD',
+    'TM',
+    'BAO_VE',
+    'XEP_HANG',
+    'TONG_KET',
+    'DIEM_TONG_KET_TM'
+  ].filter(n => wb.SheetNames.includes(n));
+  wb.SheetNames = orderedNames;
 
   const safeRoundSlug = (targetRound.slug || targetRound.id || 'Round').replace(/[^a-zA-Z0-9_-]/g, '_');
   const filename = `Tong-ket_${safeRoundSlug}_${safeFmtToday()}.xlsx`;
