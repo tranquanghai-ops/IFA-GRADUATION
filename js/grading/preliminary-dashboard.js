@@ -864,7 +864,14 @@ export function openCouncilScoreDetailModal(studentId, phase) {
         `;
       }).join('');
 
-      if (validVoteCount < totalAssignedScorers && typeof window !== 'undefined' && !window._fetchingCouncilReviewDecisions) {
+      const fetchKey = `${targetRound?.id || ''}_${council?.id || ''}_${sid}`;
+      window._fetchedCouncilReviewDecisionsKeys = window._fetchedCouncilReviewDecisionsKeys || new Set();
+      if (
+        validVoteCount < totalAssignedScorers
+        && typeof window !== 'undefined'
+        && !window._fetchingCouncilReviewDecisions
+        && !window._fetchedCouncilReviewDecisionsKeys.has(fetchKey)
+      ) {
         const dbObj = window.db || (typeof db !== 'undefined' ? db : null);
         const colFn = window.collection;
         const qFn = window.query;
@@ -872,6 +879,7 @@ export function openCouncilScoreDetailModal(studentId, phase) {
         const getDocsFn = window.getDocs;
         if (dbObj && colFn && qFn && whereFn && getDocsFn && targetRound?.id && council?.id) {
           window._fetchingCouncilReviewDecisions = true;
+          window._fetchedCouncilReviewDecisionsKeys.add(fetchKey);
           const q = qFn(
             colFn(dbObj, 'graduationRounds', targetRound.id, 'reviewDecisions'),
             whereFn('councilId', '==', council.id),
@@ -886,14 +894,18 @@ export function openCouncilScoreDetailModal(studentId, phase) {
                 const data = docSnap.data();
                 if (data && data.scorerId) {
                   const key = `${data.activityId || act.id}_${data.councilId || council.id}_${sid}_${data.scorerId}`;
+                  const prev = state.councilScores[key];
+                  if (!prev || prev.updatedAt !== data.updatedAt || prev.value !== data.value || prev.status !== data.status) {
+                    updated = true;
+                  }
                   state.councilScores[key] = data;
                   if (data.scorerEmail) {
                     state.councilScores[`${data.activityId || act.id}_${data.councilId || council.id}_${sid}_${String(data.scorerEmail).toLowerCase().trim()}`] = data;
                   }
-                  updated = true;
                 }
               });
-              if (updated) {
+              const curModal = document.getElementById('modal-council-score-details');
+              if (updated && curModal && !curModal.classList.contains('hidden')) {
                 openCouncilScoreDetailModal(sid, pNum);
               }
             }
@@ -954,6 +966,9 @@ export function openCouncilScoreDetailModal(studentId, phase) {
 export function closeCouncilScoreDetailModal() {
   const modal = document.getElementById('modal-council-score-details');
   if (modal) modal.classList.add('hidden');
+  if (typeof window !== 'undefined' && window._fetchedCouncilReviewDecisionsKeys) {
+    window._fetchedCouncilReviewDecisionsKeys.clear();
+  }
 }
 
 let currentRevokePhase = null;
