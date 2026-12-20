@@ -1303,7 +1303,7 @@ export function onAdjustScoreLetterChanged() {
 
   if (letter && LETTER_SCORE_MAP[letter]) {
     const item = LETTER_SCORE_MAP[letter];
-    if (previewNum) previewNum.textContent = item.score === null ? 'Không có điểm' : item.score.toFixed(1);
+    if (previewNum) previewNum.textContent = item.score === null ? '--' : item.score.toFixed(1);
     if (previewVerdict) {
       previewVerdict.innerHTML = item.isAbsent
         ? '<span class="text-rose-700 font-bold">V — Vắng mặt</span>'
@@ -1488,7 +1488,7 @@ export async function confirmAdjustCouncilScore() {
     renderAdminProgressReviewTable(ctx.phase || 1);
 
     if (typeof showToast === 'function') {
-      const scoreText = isAbsent ? 'V (Vắng mặt — Không có điểm)' : `${letter} (${newScore.toFixed(1)})`;
+      const scoreText = isAbsent ? 'V (Vắng mặt)' : `${letter} (${newScore.toFixed(1)})`;
       showToast(`✓ Đã điều chỉnh kết quả của sinh viên ${ctx.studentId} thành ${scoreText}.`, 'success');
     }
   } catch (err) {
