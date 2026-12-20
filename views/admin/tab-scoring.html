@@ -211,7 +211,12 @@
                 <option value="completed">Đủ tất cả điểm</option>
               </select>
             </div>
-            <input type="text" id="admin-scoring-search" oninput="renderAdminScoresTable()" placeholder="Tìm MSSV, họ tên, đề tài..." class="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs max-w-xs">
+            <div class="flex items-center gap-2 flex-wrap">
+              <input type="text" id="admin-scoring-search" oninput="renderAdminScoresTable()" placeholder="Tìm MSSV, họ tên, đề tài..." class="px-3 py-1.5 bg-white border border-slate-300 rounded-lg text-xs max-w-xs">
+              <button type="button" onclick="exportRoundSummaryToExcel()" class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-bold shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer whitespace-nowrap" title="Xuất file Excel gồm Điểm tổng kết + TM (có công thức Excel) và điểm chi tiết Hội đồng">
+                <span>📊 Xuất Excel tổng kết (có công thức)</span>
+              </button>
+            </div>
           </div>
 
           <div class="card-surface overflow-x-auto">

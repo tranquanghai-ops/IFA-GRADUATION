@@ -54,7 +54,7 @@ window.onExportCouncilActivityChange = function(actId) {
   councilSel.innerHTML = councils.map(c => `<option value="${c.id}">${c.name} (${c.room || 'Chưa xếp phòng'})</option>`).join('');
 };
 
-window.exportRoundSummaryToExcel = function() {
+window.exportRoundSummaryToExcel = async function() {
   if (typeof XLSX === 'undefined') {
     showToast('Lỗi: Thư viện SheetJS chưa sẵn sàng!', 'error');
     return;
@@ -63,6 +63,22 @@ window.exportRoundSummaryToExcel = function() {
   const roundId = document.getElementById('admin-scoring-round-select')?.value || state.selectedRoundId;
   const targetRound = (state.rounds || []).find(r => r.id === roundId);
   if (!targetRound) return;
+
+  // Hydrate reviewDecisions for this round so council member scores are always present in Excel export
+  try {
+    state.councilScores = state.councilScores || {};
+    const decSnap = await getDocs(collection(db, 'graduationRounds', roundId, 'reviewDecisions'));
+    if (decSnap && !decSnap.empty) {
+      decSnap.docs.forEach(d => {
+        const data = d.data();
+        if (!data || !data.activityId || !data.councilId || !data.studentId) return;
+        const resolvedScorer = data.scorerId || data.scorerEmail || data.decidedBy || d.id;
+        state.councilScores[`${data.activityId}_${data.councilId}_${data.studentId}_${resolvedScorer}`] = data;
+      });
+    }
+  } catch (e) {
+    console.warn('[exportRoundSummaryToExcel] Could not hydrate reviewDecisions:', e?.message || e);
+  }
 
   const mode = document.querySelector('input[name="export_scores_mode"]:checked')?.value || 'selected';
   const wb = XLSX.utils.book_new();
@@ -181,6 +197,114 @@ window.exportRoundSummaryToExcel = function() {
     { wch: 8 }, { wch: 14 }
   ];
   XLSX.utils.book_append_sheet(wb, wsTkTm, 'DIEM_TONG_KET_TM');
+
+  // 0b. DIEM_CHI_TIET_<COUNCIL> SHEETS (one sheet per council in final defense activity, matching Excel template)
+  if (finalDefenseAct && Array.isArray(finalDefenseAct.councils)) {
+    const colLetter = (idx) => {
+      let s = '';
+      let n = idx;
+      while (n >= 0) {
+        s = String.fromCharCode((n % 26) + 65) + s;
+        n = Math.floor(n / 26) - 1;
+      }
+      return s;
+    };
+    const rubric = (Array.isArray(finalDefenseAct.scoringConfig?.rubric) && finalDefenseAct.scoringConfig.rubric.length > 0)
+      ? finalDefenseAct.scoringConfig.rubric
+      : [
+          { key: 'idea', label: 'Ý tưởng', maxScore: 4 },
+          { key: 'practicality', label: 'Tính ứng dụng', maxScore: 3 },
+          { key: 'technique', label: 'Kỹ thuật thể hiện', maxScore: 2 },
+          { key: 'presentation', label: 'Trình bày', maxScore: 1 }
+        ];
+    const isRubric = (finalDefenseAct.scoringConfig?.mode || 'defense_rubric') === 'defense_rubric';
+    const totalDetailCols = isRubric ? (5 + rubric.length + 2) : 7;
+
+    finalDefenseAct.councils.forEach((council) => {
+      const membersBySlot = council.membersBySlot || {};
+      const slots = getCouncilMemberSlots(council, finalDefenseAct).filter(s => {
+        const assigned = membersBySlot[s.key];
+        return assigned && (assigned.canScore !== undefined ? assigned.canScore !== false : s.canScore !== false);
+      });
+      const cAssignments = (finalDefenseAct.councilStudentAssignments || [])
+        .filter(a => a.councilId === council.id)
+        .sort((a, b) => (a.order || 0) - (b.order || 0));
+      if (slots.length === 0 || cAssignments.length === 0) return;
+
+      const dAoa = [];
+      const dMerges = [];
+      const dFormulas = [];
+
+      slots.forEach((s, slotIdx) => {
+        if (slotIdx > 0) dAoa.push([]);
+        const assigned = membersBySlot[s.key];
+        const mName = assigned?.memberName || assigned?.name || 'Chưa phân công';
+        const roleLabel = String(s.label || s.name || s.key).toUpperCase();
+        const bannerRow = dAoa.length;
+        dAoa.push([`${roleLabel} - ${mName}`]);
+        dMerges.push({ s: { r: bannerRow, c: 0 }, e: { r: bannerRow, c: totalDetailCols - 1 } });
+
+        dAoa.push(isRubric
+          ? ['STT', 'MSSV', 'Họ và tên', 'Đề tài', 'GVHD', ...rubric.map(c => `${c.label} (${c.maxScore} điểm)`), 'TỔNG ĐIỂM', 'Nhận xét']
+          : ['STT', 'MSSV', 'Họ và tên', 'Đề tài', 'GVHD', 'Điểm', 'Nhận xét']
+        );
+
+        const scorerId = getCouncilMemberScorerId(assigned);
+        cAssignments.forEach((asgn, idx) => {
+          const sid = String(asgn.studentId);
+          const sObj = findStudentInRound(sid) || {};
+          const sName = sObj.fullName || sObj.studentName || sObj.name || sid;
+          const topic = (typeof window.getOfficialApprovedTopicTitle === 'function')
+            ? window.getOfficialApprovedTopicTitle(sObj, sObj.topicTitle || '')
+            : (sObj.topicTitle || '');
+          const gvhd = formatStudentSupervisorsForDisplay(sObj);
+
+          const key1 = scorerId ? `${finalDefenseAct.id}_${council.id}_${sid}_${scorerId}` : null;
+          const key2 = assigned?.memberEmail ? `${finalDefenseAct.id}_${council.id}_${sid}_${String(assigned.memberEmail).toLowerCase().trim()}` : null;
+          let sc = (key1 ? state.councilScores?.[key1] : null) || (key2 ? state.councilScores?.[key2] : null) || null;
+          if (!sc && state.councilScores) {
+            sc = Object.values(state.councilScores).find(item =>
+              item && String(item.studentId) === sid && item.councilId === council.id && (
+                (scorerId && item.scorerId === scorerId) ||
+                (assigned?.memberEmail && String(item.scorerEmail || item.decidedBy || '').toLowerCase() === String(assigned.memberEmail).toLowerCase()) ||
+                item.slotKey === s.key
+              )
+            ) || null;
+          }
+
+          const rowIdx = dAoa.length;
+          if (isRubric) {
+            const compVals = rubric.map(c => {
+              const v = sc?.components?.[c.key];
+              return (v !== undefined && v !== null && v !== '' && !isNaN(Number(v))) ? Number(v) : '';
+            });
+            const hasAnyComp = compVals.some(v => v !== '');
+            const totalVal = (sc?.value !== undefined && sc?.value !== null && sc?.value !== '' && !isNaN(Number(sc.value)))
+              ? Number(sc.value) : (sc?.value ?? '');
+            dAoa.push([asgn.order || (idx + 1), sanitizeExcelCell(sid), sanitizeExcelCell(sName), sanitizeExcelCell(topic || ''), sanitizeExcelCell(gvhd || ''), ...compVals, totalVal, sanitizeExcelCell(sc?.comment || '')]);
+            if (hasAnyComp) {
+              dFormulas.push({ r: rowIdx, c: 5 + rubric.length, f: `SUM(${colLetter(5)}${rowIdx + 1}:${colLetter(5 + rubric.length - 1)}${rowIdx + 1})` });
+            }
+          } else {
+            const val = sc ? (sc.status === 'draft' ? `${sc.value ?? ''} (nháp)` : (sc.value ?? '')) : '';
+            dAoa.push([asgn.order || (idx + 1), sanitizeExcelCell(sid), sanitizeExcelCell(sName), sanitizeExcelCell(topic || ''), sanitizeExcelCell(gvhd || ''), val, sanitizeExcelCell(sc?.comment || '')]);
+          }
+        });
+      });
+
+      const wsD = XLSX.utils.aoa_to_sheet(dAoa);
+      dFormulas.forEach(fm => {
+        const addr = XLSX.utils.encode_cell({ r: fm.r, c: fm.c });
+        wsD[addr] = { t: 'n', f: fm.f };
+      });
+      wsD['!merges'] = dMerges;
+      wsD['!cols'] = isRubric
+        ? [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, ...rubric.map(() => ({ wch: 16 })), { wch: 14 }, { wch: 30 }]
+        : [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, { wch: 14 }, { wch: 30 }];
+      const safeSheet = sanitizeSheetName(`CT_${council.name || council.id}`);
+      XLSX.utils.book_append_sheet(wb, wsD, safeSheet);
+    });
+  }
 
   // 1. TONG_KET SHEET
   const tongKetData = [
