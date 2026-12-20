@@ -1999,20 +1999,50 @@ window.renderAdminScoresTable = function() {
         <td class="p-3 text-center whitespace-nowrap">${defDisplay}</td>
         <td class="p-3 text-center whitespace-nowrap">${nckhCellHtml}</td>
         <td class="p-3 text-center whitespace-nowrap">${finalDisplay}</td>
-        <td class="p-3 text-center whitespace-nowrap space-x-1">
-          <button type="button" onclick="openAdminStudentScoreDetail('${sid}')" class="px-2 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg font-bold text-slate-700 text-xs shadow-xs" title="Xem chi tiết các điểm thành phần">
+        <td class="p-3 text-center whitespace-nowrap">
+          <button type="button" onclick="openAdminStudentScoreDetail('${sid}')" class="px-2.5 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg font-bold text-slate-700 text-xs shadow-xs cursor-pointer" title="Xem chi tiết các điểm thành phần">
             Điểm
           </button>
-          ${finalInfo.complete ? `
-            <button type="button" onclick="openFinalScoreDetailModal('${sid}')" class="px-2 py-1 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 rounded-lg font-bold text-indigo-700 text-xs shadow-xs" title="Xem công thức & số thực">
-              ∑
-            </button>
-          ` : ''}
         </td>
       </tr>
     `;
   }).join('');
 };
+
+async function resolveTrueStudentGvhdName(roundId, studentId, sObj = null) {
+  const cleanName = (raw) => {
+    const c = String(raw || '').replace(/^GVHD:\s*/i, '').trim();
+    return (!c || /chưa phân công|admin nhập|quản trị viên/i.test(c)) ? '' : c;
+  };
+  const extractFromDoc = (d) => {
+    if (!d) return '';
+    const officials = (typeof window.getOfficialSupervisors === 'function' ? window.getOfficialSupervisors(d) : []) || [];
+    if (officials.length > 0) {
+      const joined = officials.map(o => o.supervisorName || o.name || o.fullName).filter(Boolean).join('; ');
+      if (cleanName(joined)) return cleanName(joined);
+    }
+    return cleanName(
+      d.acceptedSupervisorName || d.assignedSupervisorName || d.supervisorName || d.finalSupervisorName
+      || d.officialSupervisor?.supervisorName || d.officialSupervisor?.name || d.officialSupervisor?.fullName || ''
+    );
+  };
+  const fromLocal = extractFromDoc(sObj);
+  if (fromLocal) return fromLocal;
+  if (!roundId || !studentId) return '';
+  try {
+    const offSnap = await getDoc(doc(db, 'graduationRounds', roundId, 'officialAssignments', String(studentId))).catch(() => null);
+    if (offSnap && offSnap.exists()) {
+      const n = extractFromDoc(offSnap.data());
+      if (n) return n;
+    }
+    const draftSnap = await getDoc(doc(db, 'graduationRounds', roundId, 'assignmentDrafts', String(studentId))).catch(() => null);
+    if (draftSnap && draftSnap.exists()) {
+      const n = extractFromDoc(draftSnap.data());
+      if (n) return n;
+    }
+  } catch (e) {}
+  return '';
+}
 
 window.saveInlineAdminOverviewScore = async function(roundId, studentId, field, rawVal) {
   if (!state.isAdmin) {
@@ -2031,20 +2061,29 @@ window.saveInlineAdminOverviewScore = async function(roundId, studentId, field, 
   const nowIso = new Date().toISOString();
   const actor = typeof getEffectiveActor === 'function' ? getEffectiveActor() : {};
   const scorerEmail = String(actor.email || '').toLowerCase().trim();
-  const scorerName = actor.displayName || 'Quản trị viên';
+  const actorName = actor.displayName || 'Quản trị viên';
+  const sObj = findStudentInRound(studentId);
+  const officialGvhdName = (field === 'gvhd' || field === 'tm_hd')
+    ? (await resolveTrueStudentGvhdName(roundId, studentId, sObj))
+    : '';
 
   let fieldPath = '';
   let payload = null;
   if (field === 'gvhd') {
+    const existing = targetRound.supervisorScores?.[studentId] || {};
+    const resolvedName = officialGvhdName || existing.supervisorName || actorName;
     fieldPath = `supervisorScores.${studentId}`;
     payload = isClear ? null : {
+      ...existing,
       studentId,
       score: numVal,
       status: 'completed',
       submittedByEmail: scorerEmail,
-      submittedByName: scorerName,
+      submittedByName: resolvedName,
       scorerEmail,
-      scorerName,
+      scorerName: resolvedName,
+      enteredByAdmin: true,
+      enteredByAdminEmail: scorerEmail,
       completedAt: nowIso,
       updatedAt: nowIso
     };
@@ -2054,6 +2093,10 @@ window.saveInlineAdminOverviewScore = async function(roundId, studentId, field, 
   } else if (field === 'tm_hd' || field === 'tm_pb') {
     const subKey = field === 'tm_hd' ? 'hd' : 'pb';
     const existing = targetRound.thesisScores?.[studentId]?.[subKey] || {};
+    const cleanExistingName = String(existing.submittedByName || existing.scorerName || '').trim();
+    const resolvedName = (subKey === 'hd')
+      ? (officialGvhdName || (/admin|quản trị viên/i.test(cleanExistingName) ? '' : cleanExistingName) || actorName)
+      : (existing.reviewerName || cleanExistingName || actorName);
     fieldPath = `thesisScores.${studentId}.${subKey}`;
     payload = isClear ? null : {
       ...existing,
@@ -2061,10 +2104,12 @@ window.saveInlineAdminOverviewScore = async function(roundId, studentId, field, 
       score: numVal,
       status: 'completed',
       submittedByEmail: scorerEmail,
-      submittedByName: existing.submittedByName || scorerName,
+      submittedByName: resolvedName,
       scorerEmail,
-      scorerName: existing.scorerName || scorerName,
+      scorerName: resolvedName,
       ...(subKey === 'pb' && existing.reviewerName ? { reviewerName: existing.reviewerName } : {}),
+      enteredByAdmin: true,
+      enteredByAdminEmail: scorerEmail,
       completedAt: nowIso,
       updatedAt: nowIso
     };
@@ -2164,12 +2209,14 @@ window.openAdminStudentScoreDetail = function(studentId) {
   const gvhdBody = document.getElementById('admin-score-detail-gvhd-body');
   const gvhdActions = document.getElementById('admin-score-detail-gvhd-actions');
 
+  const rawGvhdStoredName = String(gvhd?.submittedByName || gvhd?.scorerName || '').trim();
+  const displayGvhdName = (/admin|quản trị viên/i.test(rawGvhdStoredName) ? '' : rawGvhdStoredName) || 'GVHD';
   if (gvhd?.status === 'completed') {
     gvhdBody.innerHTML = `
       <div class="flex items-center justify-between">
         <div>
-          <span class="text-slate-500 font-semibold">Người nhập điểm:</span>
-          <strong class="text-slate-900 ml-1">${escapeHtml(gvhd.submittedByName || gvhd.submittedByEmail || gvhd.scorerName || gvhd.scorerEmail || 'Quản trị viên')}</strong>
+          <span class="text-slate-500 font-semibold">Giảng viên hướng dẫn:</span>
+          <strong id="admin-score-detail-gvhd-name" class="text-slate-900 ml-1">${escapeHtml(displayGvhdName)}</strong>
           <p class="text-[11px] text-slate-400 mt-0.5">Hoàn tất lúc: ${fmt24h(gvhd.completedAt || gvhd.updatedAt)}</p>
           ${gvhd.comment ? `<p class="text-slate-700 italic mt-1.5 p-2 bg-slate-50 rounded-lg">"${escapeHtml(gvhd.comment)}"</p>` : ''}
         </div>
@@ -2200,12 +2247,14 @@ window.openAdminStudentScoreDetail = function(studentId) {
       : 'TM FINAL: Chưa đủ điểm';
   }
 
+  const rawTmHdName = String(tmHd?.submittedByName || tmHd?.scorerName || '').trim();
+  const displayTmHdName = (/admin|quản trị viên/i.test(rawTmHdName) ? '' : rawTmHdName) || 'GVHD';
   document.getElementById('admin-score-detail-tm-hd-card').innerHTML = `
     <span class="font-bold text-slate-700 block mb-1">TM HD (GVHD Thuyết minh):</span>
     ${tmHd?.status === 'completed' ? `
       <div class="flex items-center justify-between">
         <span class="font-mono font-black text-lg text-blue-700">${Number(tmHd.score).toFixed(1)}</span>
-        <span class="text-[10px] text-slate-400">${escapeHtml(tmHd.submittedByName || tmHd.scorerName || 'GVHD')}</span>
+        <span id="admin-score-detail-tm-hd-name" class="text-[10px] text-slate-500 font-semibold">${escapeHtml(displayTmHdName)}</span>
       </div>
     ` : '<span class="text-slate-400 italic">Chưa chấm</span>'}
   `;
@@ -2215,10 +2264,19 @@ window.openAdminStudentScoreDetail = function(studentId) {
     ${tmPb?.status === 'completed' ? `
       <div class="flex items-center justify-between">
         <span class="font-mono font-black text-lg text-blue-700">${Number(tmPb.score).toFixed(1)}</span>
-        <span class="text-[10px] text-slate-400">${escapeHtml(tmPb.reviewerName || tmPb.submittedByName || tmPb.scorerName || 'GVPB')}</span>
+        <span class="text-[10px] text-slate-500 font-semibold">${escapeHtml(tmPb.reviewerName || tmPb.submittedByName || tmPb.scorerName || 'GVPB')}</span>
       </div>
     ` : '<span class="text-slate-400 italic">Chưa chấm</span>'}
   `;
+
+  // Async resolve the student's true official GVHD name from Firestore so both GVHD and TM HD always show the real supervisor
+  resolveTrueStudentGvhdName(targetRound.id, studentId, sObj).then(realGvhdName => {
+    if (!realGvhdName) return;
+    const gvhdNameEl = document.getElementById('admin-score-detail-gvhd-name');
+    if (gvhdNameEl) gvhdNameEl.textContent = realGvhdName;
+    const tmHdNameEl = document.getElementById('admin-score-detail-tm-hd-name');
+    if (tmHdNameEl) tmHdNameEl.textContent = realGvhdName;
+  }).catch(() => {});
 
   document.getElementById('modal-admin-score-detail')?.classList.remove('hidden');
 };
