@@ -1317,6 +1317,8 @@ export function getOfficialSupervisors(reg) {
   let officials = [];
   if (Array.isArray(reg.officialSupervisors) && reg.officialSupervisors.length > 0) {
     officials = reg.officialSupervisors;
+  } else if (Array.isArray(reg.supervisors) && reg.supervisors.length > 0) {
+    officials = reg.supervisors;
   } else {
     const primaryId = reg.acceptedSupervisorId || reg.finalSupervisorId;
     if (primaryId) {
@@ -1395,6 +1397,68 @@ export function normalizeOfficialAssignment(assignment, registration = null) {
   };
 }
 
+export function getStudentSupervisorName(reg, fallback = '') {
+  if (!reg) return fallback;
+  const cleanName = (raw) => {
+    const c = String(raw || '').replace(/^GVHD:\s*/i, '').trim();
+    return (!c || /chưa phân công|admin nhập|quản trị viên/i.test(c)) ? '' : c;
+  };
+  const officials = getOfficialSupervisors(reg);
+  if (officials.length > 0) {
+    const joined = officials
+      .map(o => o.supervisorName || o.name || o.fullName)
+      .filter(Boolean)
+      .join('; ');
+    const cleaned = cleanName(joined);
+    if (cleaned) return cleaned;
+  }
+  const direct = cleanName(
+    reg.acceptedSupervisorName
+    || reg.assignedSupervisorName
+    || reg.supervisorName
+    || reg.finalSupervisorName
+    || reg.officialSupervisor?.supervisorName
+    || reg.officialSupervisor?.name
+    || reg.officialSupervisor?.fullName
+    || ''
+  );
+  return direct || fallback;
+}
+
+export async function resolveStudentSupervisorName(roundId, studentId, localRecord = null) {
+  const fromLocal = getStudentSupervisorName(localRecord, '');
+  if (fromLocal) return fromLocal;
+  const sid = String(studentId || '').trim();
+  if (!sid) return '';
+  const targetRound = (state?.rounds || []).find(r => r.id === roundId);
+  const pools = [
+    state?.adminReviewData?.roundId === roundId ? state.adminReviewData.officialAssignments : null,
+    targetRound?.officialAssignments,
+    state?.councilStudentsByRound?.[roundId],
+    targetRound?.registrations,
+    targetRound?.eligibleStudents
+  ].filter(Array.isArray);
+  for (const pool of pools) {
+    const match = pool.find(item => String(item?.studentId || item?.mssv || item?.id || '').trim() === sid);
+    const n = getStudentSupervisorName(match, '');
+    if (n) return n;
+  }
+  if (!roundId) return '';
+  try {
+    const offSnap = await getDoc(doc(db, 'graduationRounds', roundId, 'officialAssignments', sid)).catch(() => null);
+    if (offSnap && offSnap.exists()) {
+      const n = getStudentSupervisorName(offSnap.data(), '');
+      if (n) return n;
+    }
+    const draftSnap = await getDoc(doc(db, 'graduationRounds', roundId, 'assignmentDrafts', sid)).catch(() => null);
+    if (draftSnap && draftSnap.exists()) {
+      const n = getStudentSupervisorName(draftSnap.data(), '');
+      if (n) return n;
+    }
+  } catch (e) {}
+  return '';
+}
+
 export function getSupervisorAssignmentMode(round = state?.activeRound) {
   return round?.supervisorAssignmentMode === 'direct_assignment'
     ? 'direct_assignment'
@@ -1412,6 +1476,8 @@ export function shouldSkipStudentSupervisorPreference(round = state?.activeRound
 
 if (typeof window !== 'undefined') {
   window.getOfficialSupervisors = getOfficialSupervisors;
+  window.getStudentSupervisorName = getStudentSupervisorName;
+  window.resolveStudentSupervisorName = resolveStudentSupervisorName;
   window.normalizeOfficialAssignment = normalizeOfficialAssignment;
   window.getSupervisorAssignmentMode = getSupervisorAssignmentMode;
   window.isDirectSupervisorAssignment = isDirectSupervisorAssignment;

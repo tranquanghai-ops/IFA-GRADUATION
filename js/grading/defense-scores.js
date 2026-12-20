@@ -802,7 +802,14 @@ window.saveInlineAdminDefenseComponentScore = async function(roundId, studentId,
   const nowIso = new Date().toISOString();
   const actor = typeof getEffectiveActor === 'function' ? getEffectiveActor() : {};
   const scorerEmail = String(actor.email || '').toLowerCase().trim();
-  const scorerName = actor.displayName || 'Quản trị viên';
+  const actorName = actor.displayName || 'Quản trị viên';
+  const sObj = typeof findStudentInRound === 'function' ? findStudentInRound(studentId) : null;
+  const officialGvhdName = (field === 'gvhd' || field === 'tm_hd') && typeof window.resolveStudentSupervisorName === 'function'
+    ? await window.resolveStudentSupervisorName(roundId, studentId, sObj)
+    : '';
+  const scorerName = (field === 'gvhd' || field === 'tm_hd')
+    ? (officialGvhdName || '')
+    : actorName;
 
   let fieldPath = '';
   let payload = null;
@@ -814,6 +821,8 @@ window.saveInlineAdminDefenseComponentScore = async function(roundId, studentId,
       status: 'completed',
       scorerEmail,
       scorerName,
+      enteredByAdmin: true,
+      enteredByAdminEmail: scorerEmail,
       updatedAt: nowIso
     };
     targetRound.supervisorScores = targetRound.supervisorScores || {};
@@ -828,6 +837,8 @@ window.saveInlineAdminDefenseComponentScore = async function(roundId, studentId,
       status: 'completed',
       scorerEmail,
       scorerName,
+      enteredByAdmin: true,
+      enteredByAdminEmail: scorerEmail,
       updatedAt: nowIso
     };
     targetRound.thesisScores = targetRound.thesisScores || {};

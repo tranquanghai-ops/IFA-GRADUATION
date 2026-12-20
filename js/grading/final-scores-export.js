@@ -96,19 +96,10 @@ window.exportRoundSummaryToExcel = async function() {
     const recordSysGvhd = (sid, docData) => {
       if (!sid || !docData) return;
       const key = String(sid).trim().toUpperCase();
-      const officials = getOfficialSupervisors(docData) || [];
-      let name = '';
-      if (officials.length > 0) {
-        name = officials.map(o => o.supervisorName || o.name || o.fullName).filter(Boolean).join('; ');
-      }
-      if (!name) {
-        name = docData.acceptedSupervisorName || docData.assignedSupervisorName || docData.supervisorName || docData.finalSupervisorName || '';
-      }
-      if (!name && docData.officialSupervisor) {
-        name = docData.officialSupervisor.supervisorName || docData.officialSupervisor.name || docData.officialSupervisor.fullName || '';
-      }
-      const cleaned = String(name || '').replace(/^GVHD:\s*/i, '').trim();
-      if (cleaned && !/chưa phân công/i.test(cleaned) && !sysGvhdMap.has(key)) {
+      const cleaned = typeof window.getStudentSupervisorName === 'function'
+        ? window.getStudentSupervisorName(docData, '')
+        : '';
+      if (cleaned && !sysGvhdMap.has(key)) {
         sysGvhdMap.set(key, cleaned);
       }
     };

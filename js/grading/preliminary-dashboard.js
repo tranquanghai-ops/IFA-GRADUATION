@@ -2010,37 +2010,9 @@ window.renderAdminScoresTable = function() {
 };
 
 async function resolveTrueStudentGvhdName(roundId, studentId, sObj = null) {
-  const cleanName = (raw) => {
-    const c = String(raw || '').replace(/^GVHD:\s*/i, '').trim();
-    return (!c || /chưa phân công|admin nhập|quản trị viên/i.test(c)) ? '' : c;
-  };
-  const extractFromDoc = (d) => {
-    if (!d) return '';
-    const officials = (typeof window.getOfficialSupervisors === 'function' ? window.getOfficialSupervisors(d) : []) || [];
-    if (officials.length > 0) {
-      const joined = officials.map(o => o.supervisorName || o.name || o.fullName).filter(Boolean).join('; ');
-      if (cleanName(joined)) return cleanName(joined);
-    }
-    return cleanName(
-      d.acceptedSupervisorName || d.assignedSupervisorName || d.supervisorName || d.finalSupervisorName
-      || d.officialSupervisor?.supervisorName || d.officialSupervisor?.name || d.officialSupervisor?.fullName || ''
-    );
-  };
-  const fromLocal = extractFromDoc(sObj);
-  if (fromLocal) return fromLocal;
-  if (!roundId || !studentId) return '';
-  try {
-    const offSnap = await getDoc(doc(db, 'graduationRounds', roundId, 'officialAssignments', String(studentId))).catch(() => null);
-    if (offSnap && offSnap.exists()) {
-      const n = extractFromDoc(offSnap.data());
-      if (n) return n;
-    }
-    const draftSnap = await getDoc(doc(db, 'graduationRounds', roundId, 'assignmentDrafts', String(studentId))).catch(() => null);
-    if (draftSnap && draftSnap.exists()) {
-      const n = extractFromDoc(draftSnap.data());
-      if (n) return n;
-    }
-  } catch (e) {}
+  if (typeof window.resolveStudentSupervisorName === 'function') {
+    return window.resolveStudentSupervisorName(roundId, studentId, sObj);
+  }
   return '';
 }
 
@@ -2071,7 +2043,10 @@ window.saveInlineAdminOverviewScore = async function(roundId, studentId, field, 
   let payload = null;
   if (field === 'gvhd') {
     const existing = targetRound.supervisorScores?.[studentId] || {};
-    const resolvedName = officialGvhdName || existing.supervisorName || actorName;
+    const existingClean = (typeof window.getStudentSupervisorName === 'function')
+      ? window.getStudentSupervisorName({ supervisorName: existing.scorerName || existing.supervisorName }, '')
+      : '';
+    const resolvedName = officialGvhdName || existingClean || '';
     fieldPath = `supervisorScores.${studentId}`;
     payload = isClear ? null : {
       ...existing,
@@ -2093,9 +2068,11 @@ window.saveInlineAdminOverviewScore = async function(roundId, studentId, field, 
   } else if (field === 'tm_hd' || field === 'tm_pb') {
     const subKey = field === 'tm_hd' ? 'hd' : 'pb';
     const existing = targetRound.thesisScores?.[studentId]?.[subKey] || {};
-    const cleanExistingName = String(existing.submittedByName || existing.scorerName || '').trim();
+    const cleanExistingName = (typeof window.getStudentSupervisorName === 'function')
+      ? window.getStudentSupervisorName({ supervisorName: existing.scorerName || existing.submittedByName }, '')
+      : String(existing.submittedByName || existing.scorerName || '').trim();
     const resolvedName = (subKey === 'hd')
-      ? (officialGvhdName || (/admin|quản trị viên/i.test(cleanExistingName) ? '' : cleanExistingName) || actorName)
+      ? (officialGvhdName || cleanExistingName || '')
       : (existing.reviewerName || cleanExistingName || actorName);
     fieldPath = `thesisScores.${studentId}.${subKey}`;
     payload = isClear ? null : {
