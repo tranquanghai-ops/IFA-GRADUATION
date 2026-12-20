@@ -290,19 +290,33 @@ export function computeRoundRanking(roundId) {
 
   const registrations = state.adminReviewData?.registrations || [];
   const eligibleStudents = targetRound.eligibleStudents || [];
+  const forceStoppedIds = new Set();
+  [
+    ...eligibleStudents,
+    ...registrations,
+    ...(Array.isArray(state.councilStudentsByRound?.[targetRound.id]) ? state.councilStudentsByRound[targetRound.id] : []),
+    ...(Array.isArray(targetRound.registrations) ? targetRound.registrations : [])
+  ].forEach(s => {
+    if (s && s.forceStopped === true) {
+      const k = String(s.mssv || s.studentId || s.id || '').trim().toUpperCase();
+      if (k) forceStoppedIds.add(k);
+    }
+  });
 
-  // Deduplicate all student IDs in round
+  // Deduplicate all student IDs in round (excluding force-stopped students)
   const studentMap = new Map();
   eligibleStudents.forEach(s => {
     const sid = s.mssv || s.studentId;
-    if (sid) {
+    if (sid && s.forceStopped !== true && !forceStoppedIds.has(String(sid).trim().toUpperCase())) {
       const facName = (window.getFacultyStudent ? window.getFacultyStudent(sid)?.name : '') || sid;
       studentMap.set(sid, { studentId: sid, fullName: s.fullName || s.studentName || facName });
     }
   });
   registrations.forEach(r => {
     const sid = r.studentId || r.mssv;
-    if (sid) studentMap.set(sid, { studentId: sid, fullName: r.studentName || r.fullName || sid });
+    if (sid && r.forceStopped !== true && !forceStoppedIds.has(String(sid).trim().toUpperCase())) {
+      studentMap.set(sid, { studentId: sid, fullName: r.studentName || r.fullName || sid });
+    }
   });
 
   const allStudents = Array.from(studentMap.values());
@@ -698,6 +712,7 @@ window.openFinalScoreDetailModal = function(studentId) {
   const gvhdVal = fScore.components?.gvhd;
   const tmVal = fScore.components?.tm;
   const defVal = fScore.components?.defense;
+  const nckhVal = fScore.components?.nckh?.raw || 0;
 
   document.getElementById('fs-detail-gvhd-val').textContent = gvhdVal?.display || '--';
   document.getElementById('fs-detail-gvhd-raw').textContent = gvhdVal ? `Raw: ${gvhdVal.raw}` : '';
@@ -708,8 +723,19 @@ window.openFinalScoreDetailModal = function(studentId) {
   document.getElementById('fs-detail-def-val').textContent = defVal?.display || '--';
   document.getElementById('fs-detail-def-raw').textContent = defVal ? `Raw: ${defVal.raw}` : '';
 
+  const tmNum = tmVal?.raw;
+  const defNum = defVal?.raw;
   document.getElementById('fs-detail-formula-text').textContent =
-    `Điểm = (GVHD × ${cfg.supervisorWeight}%) + (TM × ${cfg.thesisWeight}%) + (Bảo vệ × ${cfg.defenseWeight}%)`;
+    (tmNum !== undefined && defNum !== undefined)
+      ? `Điểm cuối = ((BV × 2) + TM) / 3 + NCKH = ((${Number(defNum).toFixed(2)} × 2) + ${Number(tmNum).toFixed(2)}) / 3 + ${nckhVal} = ${fScore.displayScore} (BV = TBC(GVHD + HĐ), TM = (TM GVHD + TM GVPB) / 2)`
+      : `Điểm cuối = ((BV × 2) + TM) / 3 + NCKH (BV = TBC(GVHD + HĐ), TM = (TM GVHD + TM GVPB) / 2)`;
+
+  const wGvhdEl = document.getElementById('fs-detail-w-gvhd');
+  const wTmEl = document.getElementById('fs-detail-w-tm');
+  const wDefEl = document.getElementById('fs-detail-w-def');
+  if (wGvhdEl && wGvhdEl.parentElement) wGvhdEl.parentElement.textContent = '1. Điểm GVHD (tính vào TBC Bảo vệ)';
+  if (wTmEl && wTmEl.parentElement) wTmEl.parentElement.textContent = '2. Điểm Thuyết minh — TM (Hệ số 1/3)';
+  if (wDefEl && wDefEl.parentElement) wDefEl.parentElement.textContent = '3. Điểm Bảo vệ — BV = TBC(GVHD + HĐ) (Hệ số 2/3)';
 
   document.getElementById('fs-detail-display-score').textContent = fScore.displayScore || '--';
   document.getElementById('fs-detail-raw-score').textContent = fScore.rawScore !== null ? `Raw: ${fScore.rawScore}` : '';

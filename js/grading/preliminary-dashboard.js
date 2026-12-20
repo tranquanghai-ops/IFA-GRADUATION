@@ -2075,8 +2075,8 @@ window.openAdminStudentScoreDetail = function(studentId) {
       <div class="flex items-center justify-between">
         <div>
           <span class="text-slate-500 font-semibold">Người nhập điểm:</span>
-          <strong class="text-slate-900 ml-1">${gvhd.submittedByName || gvhd.submittedByEmail}</strong>
-          <p class="text-[11px] text-slate-400 mt-0.5">Hoàn tất lúc: ${fmt24h(gvhd.completedAt)}</p>
+          <strong class="text-slate-900 ml-1">${escapeHtml(gvhd.submittedByName || gvhd.submittedByEmail || gvhd.scorerName || gvhd.scorerEmail || 'Quản trị viên')}</strong>
+          <p class="text-[11px] text-slate-400 mt-0.5">Hoàn tất lúc: ${fmt24h(gvhd.completedAt || gvhd.updatedAt)}</p>
           ${gvhd.comment ? `<p class="text-slate-700 italic mt-1.5 p-2 bg-slate-50 rounded-lg">"${escapeHtml(gvhd.comment)}"</p>` : ''}
         </div>
         <div class="text-right">
@@ -2111,7 +2111,7 @@ window.openAdminStudentScoreDetail = function(studentId) {
     ${tmHd?.status === 'completed' ? `
       <div class="flex items-center justify-between">
         <span class="font-mono font-black text-lg text-blue-700">${Number(tmHd.score).toFixed(1)}</span>
-        <span class="text-[10px] text-slate-400">${tmHd.submittedByName || 'GVHD'}</span>
+        <span class="text-[10px] text-slate-400">${escapeHtml(tmHd.submittedByName || tmHd.scorerName || 'GVHD')}</span>
       </div>
     ` : '<span class="text-slate-400 italic">Chưa chấm</span>'}
   `;
@@ -2121,7 +2121,7 @@ window.openAdminStudentScoreDetail = function(studentId) {
     ${tmPb?.status === 'completed' ? `
       <div class="flex items-center justify-between">
         <span class="font-mono font-black text-lg text-blue-700">${Number(tmPb.score).toFixed(1)}</span>
-        <span class="text-[10px] text-slate-400">${tmPb.reviewerName || 'GVPB'}</span>
+        <span class="text-[10px] text-slate-400">${escapeHtml(tmPb.reviewerName || tmPb.submittedByName || tmPb.scorerName || 'GVPB')}</span>
       </div>
     ` : '<span class="text-slate-400 italic">Chưa chấm</span>'}
   `;

@@ -110,9 +110,60 @@ window.exportRoundSummaryToExcel = async function() {
     const mode = document.querySelector('input[name="export_scores_mode"]:checked')?.value || 'selected';
     const wb = xlsxLib.utils.book_new();
 
-  // 0. DIEM_TONG_KET_TM SHEET (matches Excel template "ĐIỂM TỔNG + TM" with live Excel formulas)
+  // Helper styling utilities (xlsx-js-style)
+  const thinBorder = {
+    top: { style: 'thin', color: { rgb: '334155' } },
+    bottom: { style: 'thin', color: { rgb: '334155' } },
+    left: { style: 'thin', color: { rgb: '334155' } },
+    right: { style: 'thin', color: { rgb: '334155' } }
+  };
+  const makeStyle = ({ bold = false, size = 10, fill = null, align = 'left', valign = 'center', wrap = true, numFmt = null, border = true, color = '000000' } = {}) => ({
+    font: { name: 'Times New Roman', sz: size, bold, color: { rgb: color } },
+    alignment: { horizontal: align, vertical: valign, wrapText: wrap },
+    ...(fill ? { fill: { patternType: 'solid', fgColor: { rgb: fill } } } : {}),
+    ...(border ? { border: thinBorder } : {}),
+    ...(numFmt ? { numFmt } : {})
+  });
+  const ensureCell = (ws, r, c) => {
+    const addr = xlsxLib.utils.encode_cell({ r, c });
+    if (!ws[addr]) ws[addr] = { t: 's', v: '' };
+    return ws[addr];
+  };
+  const styleRange = (ws, r1, c1, r2, c2, styleObj) => {
+    for (let r = r1; r <= r2; r++) {
+      for (let c = c1; c <= c2; c++) {
+        const cell = ensureCell(ws, r, c);
+        cell.s = styleObj;
+        if (styleObj.numFmt && (cell.t === 'n' || cell.f)) cell.z = styleObj.numFmt;
+      }
+    }
+  };
+  const cleanGvhdName = (rawName, tmHdObj) => {
+    const cleaned = String(rawName || '').replace(/^GVHD:\s*/i, '').trim();
+    if (!cleaned || /chưa phân công/i.test(cleaned)) {
+      return String(tmHdObj?.submittedByName || tmHdObj?.scorerName || '').trim();
+    }
+    return cleaned;
+  };
+
+  // Build force-stopped student set so stopped students never appear in any Excel sheet
+  const forceStoppedIds = new Set();
+  [
+    ...(Array.isArray(targetRound.eligibleStudents) ? targetRound.eligibleStudents : []),
+    ...(Array.isArray(targetRound.registrations) ? targetRound.registrations : []),
+    ...(Array.isArray(state.councilStudentsByRound?.[roundId]) ? state.councilStudentsByRound[roundId] : []),
+    ...((state.adminReviewData?.roundId === roundId && Array.isArray(state.adminReviewData?.registrations)) ? state.adminReviewData.registrations : [])
+  ].forEach(s => {
+    if (s && s.forceStopped === true) {
+      const k = String(s.mssv || s.studentId || s.id || '').trim().toUpperCase();
+      if (k) forceStoppedIds.add(k);
+    }
+  });
+  const isNotStopped = (sid) => !forceStoppedIds.has(String(sid || '').trim().toUpperCase());
+
+  // 0. DIEM_TONG_KET_TM SHEET (matches Excel template "ĐIỂM TỔNG + TM" with live Excel formulas & full borders/fills)
   const ranking = computeRoundRanking(roundId);
-  const allExportStudents = ranking.rankedStudents.concat(ranking.incompleteStudents);
+  const allExportStudents = ranking.rankedStudents.concat(ranking.incompleteStudents).filter(st => isNotStopped(st.studentId));
   const defenseActs = (targetRound.activities || []).filter(a => {
     if (!a.councilEnabled || !Array.isArray(a.councils) || a.councils.length === 0) return false;
     const text = `${a.title || ''} ${a.name || ''} ${a.slug || ''}`.toLowerCase();
@@ -157,10 +208,10 @@ window.exportRoundSummaryToExcel = async function() {
   };
 
   const tkTmAoa = [
-    [`TỔNG KẾT ĐIỂM HỘI ĐỒNG BẢO VỆ ĐỒ ÁN TỐT NGHIỆP — ${targetRound.title || targetRound.id}`],
-    [],
+    ['TRƯỜNG ĐẠI HỌC TÔN ĐỨC THẮNG\nKHOA MỸ THUẬT CÔNG NGHIỆP'],
+    [`TỔNG KẾT ĐIỂM HỘI ĐỒNG BẢO VỆ ĐỒ ÁN TỐT NGHIỆP/ĐỒ ÁN TỔNG HỢP - ${targetRound.title || targetRound.id}`],
     ['TT', 'MSSV', 'HỌ VÀ TÊN', 'ĐỀ TÀI', 'PHẦN LÝ LUẬN', '', '', '', '', 'HỘI ĐỒNG', 'PHẦN THIẾT KẾ', '', '', '', '', 'NCKH', 'TỔNG KẾT ĐIỂM'],
-    ['', '', '', '', 'GVHD', 'ĐIỂM TM GVHD', 'GVPB', 'ĐIỂM TM GVPB', 'TBC ĐIỂM LÝ LUẬN', '', 'ĐIỂM GVHD (TK)', 'CHỦ TỊCH HĐ', 'ỦY VIÊN HĐ', 'THƯ KÝ HĐ', 'TBC ĐIỂM THIẾT KẾ', '', '']
+    ['', '', '', '', 'GIẢNG VIÊN\nHƯỚNG DẪN', 'ĐIỂM TM\nGVHD', 'GIẢNG VIÊN\nPHẢN BIỆN', 'ĐIỂM TM\nGVPB', 'TBC ĐIỂM\nLÝ LUẬN', '', 'GVHD\n(TK)', 'CHỦ TỊCH\nHĐ', 'ỦY VIÊN\nHĐ', 'THƯ KÝ\nHĐ', 'TBC ĐIỂM\nTHIẾT KẾ', '', '']
   ];
   const tkTmFormulas = [];
   allExportStudents.forEach((st, idx) => {
@@ -168,10 +219,12 @@ window.exportRoundSummaryToExcel = async function() {
     const topicTitle = (typeof window.getOfficialApprovedTopicTitle === 'function')
       ? window.getOfficialApprovedTopicTitle(sObj, sObj.topicTitle || '')
       : (sObj.topicTitle || '');
-    const gvhdName = formatStudentSupervisorsForDisplay(sObj);
-    const tmHd = targetRound.thesisScores?.[st.studentId]?.hd?.score;
-    const tmPb = targetRound.thesisScores?.[st.studentId]?.pb?.score;
-    const gvpbName = targetRound.thesisScores?.[st.studentId]?.pb?.scorerName || sObj.reviewerName || '';
+    const tmHdObj = targetRound.thesisScores?.[st.studentId]?.hd;
+    const tmPbObj = targetRound.thesisScores?.[st.studentId]?.pb;
+    const gvhdName = cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj);
+    const tmHd = tmHdObj?.score;
+    const tmPb = tmPbObj?.score;
+    const gvpbName = tmPbObj?.reviewerName || tmPbObj?.submittedByName || tmPbObj?.scorerName || sObj.reviewerName || '';
     const gvhdTk = targetRound.supervisorScores?.[st.studentId]?.score;
     const def = lookupDefenseMembers(st.studentId);
     const nckhVal = sObj.nckhBonus ?? targetRound.nckhScores?.[st.studentId] ?? '';
@@ -199,13 +252,14 @@ window.exportRoundSummaryToExcel = async function() {
     tkTmFormulas.push({ r: excelRow - 1, c: 14, f: `IF(COUNT(K${excelRow}:N${excelRow})>0,AVERAGE(K${excelRow}:N${excelRow}),"")` });
     tkTmFormulas.push({ r: excelRow - 1, c: 16, f: `IF(AND(I${excelRow}<>"",O${excelRow}<>""),(((O${excelRow}*2)+I${excelRow})/3)+IF(ISNUMBER(P${excelRow}),P${excelRow},0),"")` });
   });
-  const wsTkTm = XLSX.utils.aoa_to_sheet(tkTmAoa);
+  const wsTkTm = xlsxLib.utils.aoa_to_sheet(tkTmAoa);
   tkTmFormulas.forEach(fm => {
-    const addr = XLSX.utils.encode_cell({ r: fm.r, c: fm.c });
-    wsTkTm[addr] = { t: 'n', f: fm.f };
+    const addr = xlsxLib.utils.encode_cell({ r: fm.r, c: fm.c });
+    wsTkTm[addr] = { t: 'n', f: fm.f, z: '0.0' };
   });
   wsTkTm['!merges'] = [
     { s: { r: 0, c: 0 }, e: { r: 0, c: 16 } },
+    { s: { r: 1, c: 0 }, e: { r: 1, c: 16 } },
     { s: { r: 2, c: 0 }, e: { r: 3, c: 0 } },
     { s: { r: 2, c: 1 }, e: { r: 3, c: 1 } },
     { s: { r: 2, c: 2 }, e: { r: 3, c: 2 } },
@@ -218,12 +272,36 @@ window.exportRoundSummaryToExcel = async function() {
   ];
   wsTkTm['!cols'] = [
     { wch: 5 }, { wch: 12 }, { wch: 24 }, { wch: 40 },
-    { wch: 24 }, { wch: 13 }, { wch: 24 }, { wch: 13 }, { wch: 14 },
-    { wch: 10 },
-    { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 14 },
-    { wch: 8 }, { wch: 14 }
+    { wch: 24 }, { wch: 11 }, { wch: 24 }, { wch: 11 }, { wch: 12 },
+    { wch: 11 },
+    { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, { wch: 12 },
+    { wch: 8 }, { wch: 13 }
   ];
-  XLSX.utils.book_append_sheet(wb, wsTkTm, 'DIEM_TONG_KET_TM');
+  const lastTkRow = Math.max(4, tkTmAoa.length - 1);
+  wsTkTm['!rows'] = [{ hpt: 34 }, { hpt: 24 }, { hpt: 24 }, { hpt: 32 }];
+  // Title styling
+  styleRange(wsTkTm, 0, 0, 0, 16, makeStyle({ bold: true, size: 12, align: 'center', border: false }));
+  styleRange(wsTkTm, 1, 0, 1, 16, makeStyle({ bold: true, size: 12, align: 'center', border: false }));
+  // Header styling matching template
+  styleRange(wsTkTm, 2, 0, 3, 16, makeStyle({ bold: true, size: 10, fill: 'D9E6FC', align: 'center' }));
+  styleRange(wsTkTm, 2, 4, 3, 8, makeStyle({ bold: true, size: 10, fill: 'FCE4D6', align: 'center' }));
+  styleRange(wsTkTm, 2, 10, 3, 14, makeStyle({ bold: true, size: 10, fill: 'D2F1DA', align: 'center' }));
+  styleRange(wsTkTm, 2, 16, 3, 16, makeStyle({ bold: true, size: 10, fill: '92D050', align: 'center' }));
+  // Body styling
+  if (lastTkRow >= 4) {
+    styleRange(wsTkTm, 4, 0, lastTkRow, 16, makeStyle({ size: 10, align: 'left' }));
+    styleRange(wsTkTm, 4, 0, lastTkRow, 1, makeStyle({ size: 10, align: 'center' }));
+    styleRange(wsTkTm, 4, 9, lastTkRow, 9, makeStyle({ size: 10, align: 'center' }));
+    [5, 7, 10, 11, 12, 13, 15].forEach(c => {
+      styleRange(wsTkTm, 4, c, lastTkRow, c, makeStyle({ size: 10, align: 'center', numFmt: '0.0' }));
+    });
+    // TBC Lý luận (I=8), TBC Thiết kế (O=14) yellow highlight
+    styleRange(wsTkTm, 4, 8, lastTkRow, 8, makeStyle({ bold: true, size: 10, fill: 'FFFF00', align: 'center', numFmt: '0.0' }));
+    styleRange(wsTkTm, 4, 14, lastTkRow, 14, makeStyle({ bold: true, size: 10, fill: 'FFFF00', align: 'center', numFmt: '0.0' }));
+    // Tổng kết điểm (Q=16) green highlight
+    styleRange(wsTkTm, 4, 16, lastTkRow, 16, makeStyle({ bold: true, size: 10, fill: '92D050', align: 'center', numFmt: '0.0' }));
+  }
+  xlsxLib.utils.book_append_sheet(wb, wsTkTm, 'DIEM_TONG_KET_TM');
 
   // 0b. DIEM_CHI_TIET_<COUNCIL> SHEETS (one sheet per council in final defense activity, matching Excel template)
   if (finalDefenseAct && Array.isArray(finalDefenseAct.councils)) {
@@ -254,13 +332,15 @@ window.exportRoundSummaryToExcel = async function() {
         return assigned && (assigned.canScore !== undefined ? assigned.canScore !== false : s.canScore !== false);
       });
       const cAssignments = (finalDefenseAct.councilStudentAssignments || [])
-        .filter(a => a.councilId === council.id)
+        .filter(a => a.councilId === council.id && isNotStopped(a.studentId))
         .sort((a, b) => (a.order || 0) - (b.order || 0));
       if (slots.length === 0 || cAssignments.length === 0) return;
 
       const dAoa = [];
       const dMerges = [];
       const dFormulas = [];
+      const dBannerRows = [];
+      const dHeaderRows = [];
 
       slots.forEach((s, slotIdx) => {
         if (slotIdx > 0) dAoa.push([]);
@@ -268,11 +348,13 @@ window.exportRoundSummaryToExcel = async function() {
         const mName = assigned?.memberName || assigned?.name || 'Chưa phân công';
         const roleLabel = String(s.label || s.name || s.key).toUpperCase();
         const bannerRow = dAoa.length;
+        dBannerRows.push(bannerRow);
         dAoa.push([`${roleLabel} - ${mName}`]);
         dMerges.push({ s: { r: bannerRow, c: 0 }, e: { r: bannerRow, c: totalDetailCols - 1 } });
 
+        dHeaderRows.push(dAoa.length);
         dAoa.push(isRubric
-          ? ['STT', 'MSSV', 'Họ và tên', 'Đề tài', 'GVHD', ...rubric.map(c => `${c.label} (${c.maxScore} điểm)`), 'TỔNG ĐIỂM', 'Nhận xét']
+          ? ['STT', 'MSSV', 'Họ và tên', 'Đề tài', 'GVHD', ...rubric.map(c => `${c.label}\n(${c.maxScore} điểm)`), 'TỔNG ĐIỂM', 'Nhận xét']
           : ['STT', 'MSSV', 'Họ và tên', 'Đề tài', 'GVHD', 'Điểm', 'Nhận xét']
         );
 
@@ -284,7 +366,7 @@ window.exportRoundSummaryToExcel = async function() {
           const topic = (typeof window.getOfficialApprovedTopicTitle === 'function')
             ? window.getOfficialApprovedTopicTitle(sObj, sObj.topicTitle || '')
             : (sObj.topicTitle || '');
-          const gvhd = formatStudentSupervisorsForDisplay(sObj);
+          const gvhd = cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), targetRound.thesisScores?.[sid]?.hd);
 
           const key1 = scorerId ? `${finalDefenseAct.id}_${council.id}_${sid}_${scorerId}` : null;
           const key2 = assigned?.memberEmail ? `${finalDefenseAct.id}_${council.id}_${sid}_${String(assigned.memberEmail).toLowerCase().trim()}` : null;
@@ -319,87 +401,124 @@ window.exportRoundSummaryToExcel = async function() {
         });
       });
 
-      const wsD = XLSX.utils.aoa_to_sheet(dAoa);
+      const wsD = xlsxLib.utils.aoa_to_sheet(dAoa);
       dFormulas.forEach(fm => {
-        const addr = XLSX.utils.encode_cell({ r: fm.r, c: fm.c });
-        wsD[addr] = { t: 'n', f: fm.f };
+        const addr = xlsxLib.utils.encode_cell({ r: fm.r, c: fm.c });
+        wsD[addr] = { t: 'n', f: fm.f, z: '0.0' };
       });
       wsD['!merges'] = dMerges;
       wsD['!cols'] = isRubric
-        ? [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, ...rubric.map(() => ({ wch: 16 })), { wch: 14 }, { wch: 30 }]
-        : [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, { wch: 14 }, { wch: 30 }];
+        ? [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, ...rubric.map(() => ({ wch: 14 })), { wch: 12 }, { wch: 28 }]
+        : [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 40 }, { wch: 24 }, { wch: 12 }, { wch: 28 }];
+      for (let r = 0; r < dAoa.length; r++) {
+        if (!dAoa[r] || dAoa[r].length === 0) continue;
+        if (dBannerRows.includes(r)) {
+          styleRange(wsD, r, 0, r, totalDetailCols - 1, makeStyle({ bold: true, size: 11, fill: 'FFC000', align: 'left' }));
+        } else if (dHeaderRows.includes(r)) {
+          styleRange(wsD, r, 0, r, totalDetailCols - 1, makeStyle({ bold: true, size: 10, fill: 'E2E8F0', align: 'center' }));
+        } else {
+          styleRange(wsD, r, 0, r, totalDetailCols - 1, makeStyle({ size: 10, align: 'left' }));
+          styleRange(wsD, r, 0, r, 1, makeStyle({ size: 10, align: 'center' }));
+          const numStart = 5;
+          const numEnd = isRubric ? (5 + rubric.length) : 5;
+          for (let c = numStart; c <= numEnd; c++) {
+            styleRange(wsD, r, c, r, c, makeStyle({ bold: c === numEnd, size: 10, align: 'center', numFmt: '0.0' }));
+          }
+        }
+      }
       const safeSheet = sanitizeSheetName(`CT_${council.name || council.id}`);
-      XLSX.utils.book_append_sheet(wb, wsD, safeSheet);
+      xlsxLib.utils.book_append_sheet(wb, wsD, safeSheet);
     });
   }
 
   // 1. TONG_KET SHEET
   const tongKetData = [
-    ['STT', 'MSSV', 'Họ và tên', 'GVHD', 'Điểm GVHD', 'TM HD', 'TM PB', 'TM Final', 'Điểm Bảo vệ', 'Điểm Tổng kết', 'Hạng', 'Danh hiệu']
+    ['STT', 'MSSV', 'Họ và tên', 'GVHD', 'Điểm GVHD', 'TM HD', 'TM PB', 'TM Final', 'Điểm Bảo vệ', 'NCKH', 'Điểm Tổng kết', 'Hạng', 'Danh hiệu']
   ];
 
   let stt = 1;
-  ranking.rankedStudents.forEach(st => {
+  ranking.rankedStudents.filter(st => isNotStopped(st.studentId)).forEach(st => {
+    const sObj = findStudentInRound(st.studentId) || {};
+    const tmHdObj = targetRound.thesisScores?.[st.studentId]?.hd;
     tongKetData.push([
       stt++,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      sanitizeExcelCell(formatStudentSupervisorsForDisplay(findStudentInRound(st.studentId))),
+      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj)),
       st.components?.gvhd?.raw ?? '',
-      targetRound.thesisScores?.[st.studentId]?.hd?.score ?? '',
+      tmHdObj?.score ?? '',
       targetRound.thesisScores?.[st.studentId]?.pb?.score ?? '',
       st.components?.tm?.raw ?? '',
       st.components?.defense?.raw ?? '',
+      st.components?.nckh?.raw ?? 0,
       st.rawScore ?? '',
       st.rank,
       sanitizeExcelCell(st.title || '')
     ]);
   });
 
-  ranking.incompleteStudents.forEach(st => {
+  ranking.incompleteStudents.filter(st => isNotStopped(st.studentId)).forEach(st => {
+    const sObj = findStudentInRound(st.studentId) || {};
+    const tmHdObj = targetRound.thesisScores?.[st.studentId]?.hd;
     tongKetData.push([
       stt++,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      sanitizeExcelCell(formatStudentSupervisorsForDisplay(findStudentInRound(st.studentId))),
+      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tmHdObj)),
       st.components?.gvhd?.raw ?? '',
-      targetRound.thesisScores?.[st.studentId]?.hd?.score ?? '',
+      tmHdObj?.score ?? '',
       targetRound.thesisScores?.[st.studentId]?.pb?.score ?? '',
       st.components?.tm?.raw ?? '',
       st.components?.defense?.raw ?? '',
+      st.components?.nckh?.raw ?? 0,
       'Chưa đủ',
       '--',
       '--'
     ]);
   });
 
-  const wsTongKet = XLSX.utils.aoa_to_sheet(tongKetData);
-  XLSX.utils.book_append_sheet(wb, wsTongKet, 'TONG_KET');
+  const wsTongKet = xlsxLib.utils.aoa_to_sheet(tongKetData);
+  wsTongKet['!cols'] = [{ wch: 5 }, { wch: 12 }, { wch: 24 }, { wch: 24 }, { wch: 11 }, { wch: 10 }, { wch: 10 }, { wch: 10 }, { wch: 12 }, { wch: 8 }, { wch: 13 }, { wch: 8 }, { wch: 16 }];
+  styleRange(wsTongKet, 0, 0, 0, 12, makeStyle({ bold: true, size: 10, fill: 'D9E6FC', align: 'center' }));
+  if (tongKetData.length > 1) {
+    styleRange(wsTongKet, 1, 0, tongKetData.length - 1, 12, makeStyle({ size: 10, align: 'left' }));
+    styleRange(wsTongKet, 1, 0, tongKetData.length - 1, 1, makeStyle({ size: 10, align: 'center' }));
+    [4, 5, 6, 7, 8, 9, 10].forEach(c => styleRange(wsTongKet, 1, c, tongKetData.length - 1, c, makeStyle({ bold: c === 10, size: 10, align: 'center', numFmt: '0.0' })));
+    styleRange(wsTongKet, 1, 11, tongKetData.length - 1, 11, makeStyle({ size: 10, align: 'center' }));
+  }
+  xlsxLib.utils.book_append_sheet(wb, wsTongKet, 'TONG_KET');
 
   // 2. XEP_HANG SHEET
   const xepHangData = [
     ['Hạng', 'MSSV', 'Họ và tên', 'Điểm hiển thị', 'Điểm chi tiết (Raw)', 'Danh hiệu', 'Ghi chú đồng điểm']
   ];
-  ranking.rankedStudents.forEach(st => {
+  ranking.rankedStudents.filter(st => isNotStopped(st.studentId)).forEach(st => {
     xepHangData.push([
       st.rank,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      st.displayScore,
+      st.rawScore !== null && st.rawScore !== undefined ? Number(st.rawScore.toFixed(1)) : '',
       st.rawScore,
       sanitizeExcelCell(st.title || ''),
       st.isTie ? 'Đồng điểm' : ''
     ]);
   });
-  const wsXepHang = XLSX.utils.aoa_to_sheet(xepHangData);
-  XLSX.utils.book_append_sheet(wb, wsXepHang, 'XEP_HANG');
+  const wsXepHang = xlsxLib.utils.aoa_to_sheet(xepHangData);
+  wsXepHang['!cols'] = [{ wch: 7 }, { wch: 12 }, { wch: 24 }, { wch: 13 }, { wch: 16 }, { wch: 18 }, { wch: 16 }];
+  styleRange(wsXepHang, 0, 0, 0, 6, makeStyle({ bold: true, size: 10, fill: 'D9E6FC', align: 'center' }));
+  if (xepHangData.length > 1) {
+    styleRange(wsXepHang, 1, 0, xepHangData.length - 1, 6, makeStyle({ size: 10, align: 'left' }));
+    styleRange(wsXepHang, 1, 0, xepHangData.length - 1, 1, makeStyle({ size: 10, align: 'center' }));
+    styleRange(wsXepHang, 1, 3, xepHangData.length - 1, 3, makeStyle({ bold: true, size: 10, align: 'center', numFmt: '0.0' }));
+  }
+  xlsxLib.utils.book_append_sheet(wb, wsXepHang, 'XEP_HANG');
 
   // 3. SO_KHAO SHEET
   const soKhaoData = [
     ['STT', 'MSSV', 'Họ và tên', 'Điểm Sơ khảo TB', 'Số lượt chấm hợp lệ', 'Ghi chú']
   ];
   let skStt = 1;
-  ranking.rankedStudents.concat(ranking.incompleteStudents).forEach(st => {
+  allExportStudents.forEach(st => {
     const sk = getPreliminarySummary(st.studentId, roundId);
     soKhaoData.push([
       skStt++,
@@ -410,19 +529,28 @@ window.exportRoundSummaryToExcel = async function() {
       sk.excludedScores?.length > 0 ? `Đã loại ${sk.excludedScores.length} điểm GVHD` : ''
     ]);
   });
-  const wsSoKhao = XLSX.utils.aoa_to_sheet(soKhaoData);
-  XLSX.utils.book_append_sheet(wb, wsSoKhao, 'SO_KHAO');
+  const wsSoKhao = xlsxLib.utils.aoa_to_sheet(soKhaoData);
+  wsSoKhao['!cols'] = [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 15 }, { wch: 16 }, { wch: 24 }];
+  styleRange(wsSoKhao, 0, 0, 0, 5, makeStyle({ bold: true, size: 10, fill: 'FEF1CC', align: 'center' }));
+  if (soKhaoData.length > 1) {
+    styleRange(wsSoKhao, 1, 0, soKhaoData.length - 1, 5, makeStyle({ size: 10, align: 'left' }));
+    styleRange(wsSoKhao, 1, 0, soKhaoData.length - 1, 1, makeStyle({ size: 10, align: 'center' }));
+    styleRange(wsSoKhao, 1, 3, soKhaoData.length - 1, 3, makeStyle({ size: 10, align: 'center', numFmt: '0.0' }));
+    styleRange(wsSoKhao, 1, 4, soKhaoData.length - 1, 4, makeStyle({ size: 10, align: 'center' }));
+  }
+  xlsxLib.utils.book_append_sheet(wb, wsSoKhao, 'SO_KHAO');
 
   // 4. GVHD SHEET
   const gvhdData = [
     ['STT', 'MSSV', 'Họ và tên', 'GVHD chính', 'GVHD 2', 'Điểm GVHD', 'Người nhập điểm']
   ];
   let gvStt = 1;
-  ranking.rankedStudents.concat(ranking.incompleteStudents).forEach(st => {
+  allExportStudents.forEach(st => {
     const sc = targetRound.supervisorScores?.[st.studentId];
     const sObj = findStudentInRound(st.studentId);
+    const tmHdObj = targetRound.thesisScores?.[st.studentId]?.hd;
     const officials = getOfficialSupervisors(sObj) || [];
-    const primary = officials.find(o => o.role === 'primary')?.supervisorName || officials[0]?.supervisorName || '';
+    const primary = officials.find(o => o.role === 'primary')?.supervisorName || officials[0]?.supervisorName || cleanGvhdName('', tmHdObj);
     const support = officials.filter(o => o.role === 'support').map(o => o.supervisorName).join(', ');
     gvhdData.push([
       gvStt++,
@@ -430,54 +558,87 @@ window.exportRoundSummaryToExcel = async function() {
       sanitizeExcelCell(st.fullName),
       sanitizeExcelCell(primary),
       sanitizeExcelCell(support),
-      (sc && sc.status === 'completed') ? sc.score : '',
-      sanitizeExcelCell(sc?.scorerName || '')
+      (sc && sc.status === 'completed') ? Number(sc.score) : '',
+      sanitizeExcelCell(sc?.submittedByName || sc?.scorerName || '')
     ]);
   });
-  const wsGvhd = XLSX.utils.aoa_to_sheet(gvhdData);
-  XLSX.utils.book_append_sheet(wb, wsGvhd, 'GVHD');
+  const wsGvhd = xlsxLib.utils.aoa_to_sheet(gvhdData);
+  wsGvhd['!cols'] = [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 24 }, { wch: 20 }, { wch: 12 }, { wch: 20 }];
+  styleRange(wsGvhd, 0, 0, 0, 6, makeStyle({ bold: true, size: 10, fill: 'D2F1DA', align: 'center' }));
+  if (gvhdData.length > 1) {
+    styleRange(wsGvhd, 1, 0, gvhdData.length - 1, 6, makeStyle({ size: 10, align: 'left' }));
+    styleRange(wsGvhd, 1, 0, gvhdData.length - 1, 1, makeStyle({ size: 10, align: 'center' }));
+    styleRange(wsGvhd, 1, 5, gvhdData.length - 1, 5, makeStyle({ bold: true, size: 10, align: 'center', numFmt: '0.0' }));
+  }
+  xlsxLib.utils.book_append_sheet(wb, wsGvhd, 'GVHD');
 
   // 5. TM SHEET
   const tmData = [
     ['STT', 'MSSV', 'Họ và tên', 'GVHD', 'GVPB', 'TM HD', 'TM PB', 'TM Final']
   ];
   let tmStt = 1;
-  ranking.rankedStudents.concat(ranking.incompleteStudents).forEach(st => {
+  const tmFormulas = [];
+  allExportStudents.forEach((st, idx) => {
     const tm = targetRound.thesisScores?.[st.studentId];
+    const sObj = findStudentInRound(st.studentId) || {};
+    const excelRow = idx + 2;
     tmData.push([
       tmStt++,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      sanitizeExcelCell(tm?.hd?.scorerName || ''),
-      sanitizeExcelCell(tm?.pb?.scorerName || ''),
-      (tm?.hd?.status === 'completed') ? tm.hd.score : '',
-      (tm?.pb?.status === 'completed') ? tm.pb.score : '',
-      getThesisFinalScore(st.studentId, roundId) ?? ''
+      sanitizeExcelCell(cleanGvhdName(formatStudentSupervisorsForDisplay(sObj), tm?.hd)),
+      sanitizeExcelCell(tm?.pb?.reviewerName || tm?.pb?.submittedByName || tm?.pb?.scorerName || ''),
+      (tm?.hd?.status === 'completed') ? Number(tm.hd.score) : '',
+      (tm?.pb?.status === 'completed') ? Number(tm.pb.score) : '',
+      ''
     ]);
+    tmFormulas.push({ r: excelRow - 1, c: 7, f: `IF(COUNT(F${excelRow},G${excelRow})>0,AVERAGE(F${excelRow},G${excelRow}),"")` });
   });
-  const wsTm = XLSX.utils.aoa_to_sheet(tmData);
-  XLSX.utils.book_append_sheet(wb, wsTm, 'TM');
+  const wsTm = xlsxLib.utils.aoa_to_sheet(tmData);
+  tmFormulas.forEach(fm => { wsTm[xlsxLib.utils.encode_cell({ r: fm.r, c: fm.c })] = { t: 'n', f: fm.f, z: '0.0' }; });
+  wsTm['!cols'] = [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 24 }, { wch: 24 }, { wch: 10 }, { wch: 10 }, { wch: 12 }];
+  styleRange(wsTm, 0, 0, 0, 7, makeStyle({ bold: true, size: 10, fill: 'FCE4D6', align: 'center' }));
+  if (tmData.length > 1) {
+    styleRange(wsTm, 1, 0, tmData.length - 1, 7, makeStyle({ size: 10, align: 'left' }));
+    styleRange(wsTm, 1, 0, tmData.length - 1, 1, makeStyle({ size: 10, align: 'center' }));
+    [5, 6, 7].forEach(c => styleRange(wsTm, 1, c, tmData.length - 1, c, makeStyle({ bold: c === 7, size: 10, align: 'center', fill: c === 7 ? 'FFFF00' : null, numFmt: '0.0' })));
+  }
+  xlsxLib.utils.book_append_sheet(wb, wsTm, 'TM');
 
-  // 6. BAO_VE SHEET
+  // 6. BAO_VE SHEET (populates council name, GVHD (TK), CT, UV, TK and live AVERAGE formula!)
   const bvData = [
-    ['STT', 'MSSV', 'Họ và tên', 'Hội đồng', 'CT', 'UV', 'TK', 'Điểm Bảo vệ chính thức']
+    ['STT', 'MSSV', 'Họ và tên', 'Hội đồng', 'GVHD (TK)', 'Chủ tịch', 'Ủy viên', 'Thư ký', 'Điểm Bảo vệ chính thức']
   ];
   let bvStt = 1;
-  ranking.rankedStudents.concat(ranking.incompleteStudents).forEach(st => {
-    const dScore = getStudentDefenseScore(st.studentId, roundId);
+  const bvFormulas = [];
+  allExportStudents.forEach((st, idx) => {
+    const def = lookupDefenseMembers(st.studentId);
+    const gvhdTk = targetRound.supervisorScores?.[st.studentId]?.score;
+    const excelRow = idx + 2;
     bvData.push([
       bvStt++,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      '--',
-      '',
-      '',
-      '',
-      dScore !== null ? dScore : ''
+      sanitizeExcelCell(def.councilName || '--'),
+      (gvhdTk !== undefined && gvhdTk !== null && gvhdTk !== '' && !isNaN(Number(gvhdTk))) ? Number(gvhdTk) : '',
+      def.chair,
+      def.member,
+      def.secretary,
+      ''
     ]);
+    bvFormulas.push({ r: excelRow - 1, c: 8, f: `IF(COUNT(E${excelRow}:H${excelRow})>0,AVERAGE(E${excelRow}:H${excelRow}),"")` });
   });
-  const wsBv = XLSX.utils.aoa_to_sheet(bvData);
-  XLSX.utils.book_append_sheet(wb, wsBv, 'BAO_VE');
+  const wsBv = xlsxLib.utils.aoa_to_sheet(bvData);
+  bvFormulas.forEach(fm => { wsBv[xlsxLib.utils.encode_cell({ r: fm.r, c: fm.c })] = { t: 'n', f: fm.f, z: '0.0' }; });
+  wsBv['!cols'] = [{ wch: 6 }, { wch: 12 }, { wch: 24 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 18 }];
+  styleRange(wsBv, 0, 0, 0, 8, makeStyle({ bold: true, size: 10, fill: 'D2F1DA', align: 'center' }));
+  if (bvData.length > 1) {
+    styleRange(wsBv, 1, 0, bvData.length - 1, 8, makeStyle({ size: 10, align: 'left' }));
+    styleRange(wsBv, 1, 0, bvData.length - 1, 1, makeStyle({ size: 10, align: 'center' }));
+    styleRange(wsBv, 1, 3, bvData.length - 1, 3, makeStyle({ size: 10, align: 'center' }));
+    [4, 5, 6, 7, 8].forEach(c => styleRange(wsBv, 1, c, bvData.length - 1, c, makeStyle({ bold: c === 8, size: 10, align: 'center', fill: c === 8 ? 'FFFF00' : null, numFmt: '0.0' })));
+  }
+  xlsxLib.utils.book_append_sheet(wb, wsBv, 'BAO_VE');
 
   // 7. AUDIT SHEET
   const logs = targetRound.auditLogs || [];
