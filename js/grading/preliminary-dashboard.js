@@ -1920,21 +1920,42 @@ window.renderAdminScoresTable = function() {
 
     // GVHD
     const gvhd = targetRound.supervisorScores?.[sid];
-    const gvhdDisplay = gvhd?.status === 'completed'
-      ? `<span class="badge bg-emerald-100 text-emerald-900 font-bold font-mono text-xs">${Number(gvhd.score).toFixed(1)}</span>`
-      : '<span class="text-slate-300 font-mono">--</span>';
+    const gvhdNumVal = (gvhd?.status === 'completed' && gvhd.score !== undefined && gvhd.score !== null && !isNaN(Number(gvhd.score)))
+      ? Number(gvhd.score).toFixed(1) : '';
+    const gvhdDisplay = state.isAdmin
+      ? `<input type="number" min="0" max="10" step="0.1" value="${gvhdNumVal}" placeholder="--"
+          aria-label="Điểm GVHD của ${escapeHtml(name)}"
+          onchange="saveInlineAdminOverviewScore('${targetRound.id}', '${sid}', 'gvhd', this.value)"
+          class="w-16 p-1 text-center font-mono font-bold text-xs border border-emerald-300 rounded-lg bg-emerald-50/50 text-emerald-900 focus:ring-2 focus:ring-emerald-500">`
+      : (gvhdNumVal !== ''
+        ? `<span class="badge bg-emerald-100 text-emerald-900 font-bold font-mono text-xs">${gvhdNumVal}</span>`
+        : '<span class="text-slate-300 font-mono">--</span>');
 
     // TM HD
     const tmHd = targetRound.thesisScores?.[sid]?.hd;
-    const tmHdDisplay = tmHd?.status === 'completed'
-      ? `<span class="badge bg-blue-50 text-blue-800 font-bold font-mono text-xs">${Number(tmHd.score).toFixed(1)}</span>`
-      : '<span class="text-slate-300 font-mono">--</span>';
+    const tmHdNumVal = (tmHd?.status === 'completed' && tmHd.score !== undefined && tmHd.score !== null && !isNaN(Number(tmHd.score)))
+      ? Number(tmHd.score).toFixed(1) : '';
+    const tmHdDisplay = state.isAdmin
+      ? `<input type="number" min="0" max="10" step="0.1" value="${tmHdNumVal}" placeholder="--"
+          aria-label="Điểm TM HD của ${escapeHtml(name)}"
+          onchange="saveInlineAdminOverviewScore('${targetRound.id}', '${sid}', 'tm_hd', this.value)"
+          class="w-16 p-1 text-center font-mono font-bold text-xs border border-sky-300 rounded-lg bg-sky-50/50 text-blue-900 focus:ring-2 focus:ring-sky-500">`
+      : (tmHdNumVal !== ''
+        ? `<span class="badge bg-blue-50 text-blue-800 font-bold font-mono text-xs">${tmHdNumVal}</span>`
+        : '<span class="text-slate-300 font-mono">--</span>');
 
     // TM PB
     const tmPb = targetRound.thesisScores?.[sid]?.pb;
-    const tmPbDisplay = tmPb?.status === 'completed'
-      ? `<span class="badge bg-blue-50 text-blue-800 font-bold font-mono text-xs">${Number(tmPb.score).toFixed(1)}</span>`
-      : '<span class="text-slate-300 font-mono">--</span>';
+    const tmPbNumVal = (tmPb?.status === 'completed' && tmPb.score !== undefined && tmPb.score !== null && !isNaN(Number(tmPb.score)))
+      ? Number(tmPb.score).toFixed(1) : '';
+    const tmPbDisplay = state.isAdmin
+      ? `<input type="number" min="0" max="10" step="0.1" value="${tmPbNumVal}" placeholder="--"
+          aria-label="Điểm TM PB của ${escapeHtml(name)}"
+          onchange="saveInlineAdminOverviewScore('${targetRound.id}', '${sid}', 'tm_pb', this.value)"
+          class="w-16 p-1 text-center font-mono font-bold text-xs border border-violet-300 rounded-lg bg-violet-50/50 text-violet-900 focus:ring-2 focus:ring-violet-500">`
+      : (tmPbNumVal !== ''
+        ? `<span class="badge bg-blue-50 text-blue-800 font-bold font-mono text-xs">${tmPbNumVal}</span>`
+        : '<span class="text-slate-300 font-mono">--</span>');
 
     // TM FINAL
     const tmFinal = typeof window.getThesisFinalScore === 'function' ? window.getThesisFinalScore(sid, targetRound.id) : null;
@@ -1991,6 +2012,79 @@ window.renderAdminScoresTable = function() {
       </tr>
     `;
   }).join('');
+};
+
+window.saveInlineAdminOverviewScore = async function(roundId, studentId, field, rawVal) {
+  if (!state.isAdmin) {
+    showToast('Chỉ Quản trị viên mới có quyền nhập/chỉnh điểm!', 'error');
+    return;
+  }
+  const targetRound = (state.rounds || []).find(r => r.id === roundId);
+  if (!targetRound || !studentId) return;
+  const trimmed = String(rawVal ?? '').trim();
+  const isClear = trimmed === '';
+  const numVal = isClear ? null : Number(trimmed);
+  if (!isClear && (isNaN(numVal) || numVal < 0 || numVal > 10)) {
+    showToast('Điểm phải nằm trong khoảng từ 0 đến 10!', 'warning');
+    return;
+  }
+  const nowIso = new Date().toISOString();
+  const actor = typeof getEffectiveActor === 'function' ? getEffectiveActor() : {};
+  const scorerEmail = String(actor.email || '').toLowerCase().trim();
+  const scorerName = actor.displayName || 'Quản trị viên';
+
+  let fieldPath = '';
+  let payload = null;
+  if (field === 'gvhd') {
+    fieldPath = `supervisorScores.${studentId}`;
+    payload = isClear ? null : {
+      studentId,
+      score: numVal,
+      status: 'completed',
+      submittedByEmail: scorerEmail,
+      submittedByName: scorerName,
+      scorerEmail,
+      scorerName,
+      completedAt: nowIso,
+      updatedAt: nowIso
+    };
+    targetRound.supervisorScores = targetRound.supervisorScores || {};
+    if (isClear) delete targetRound.supervisorScores[studentId];
+    else targetRound.supervisorScores[studentId] = payload;
+  } else if (field === 'tm_hd' || field === 'tm_pb') {
+    const subKey = field === 'tm_hd' ? 'hd' : 'pb';
+    const existing = targetRound.thesisScores?.[studentId]?.[subKey] || {};
+    fieldPath = `thesisScores.${studentId}.${subKey}`;
+    payload = isClear ? null : {
+      ...existing,
+      studentId,
+      score: numVal,
+      status: 'completed',
+      submittedByEmail: scorerEmail,
+      submittedByName: existing.submittedByName || scorerName,
+      scorerEmail,
+      scorerName: existing.scorerName || scorerName,
+      ...(subKey === 'pb' && existing.reviewerName ? { reviewerName: existing.reviewerName } : {}),
+      completedAt: nowIso,
+      updatedAt: nowIso
+    };
+    targetRound.thesisScores = targetRound.thesisScores || {};
+    targetRound.thesisScores[studentId] = targetRound.thesisScores[studentId] || {};
+    if (isClear) delete targetRound.thesisScores[studentId][subKey];
+    else targetRound.thesisScores[studentId][subKey] = payload;
+  } else {
+    return;
+  }
+
+  try {
+    await updateDoc(doc(db, 'graduationRounds', roundId), { [fieldPath]: payload });
+    const labelMap = { gvhd: 'Điểm GVHD', tm_hd: 'TM HD', tm_pb: 'TM PB' };
+    showToast(`✓ Đã lưu ${labelMap[field]} cho ${studentId}${isClear ? ' (đã xóa)' : `: ${numVal.toFixed(1)}`}`, 'success');
+    renderAdminScoresTable();
+  } catch (err) {
+    console.error('saveInlineAdminOverviewScore error:', err);
+    showToast('Không lưu được điểm: ' + (err?.message || err?.code || 'Lỗi'), 'error');
+  }
 };
 
 window.saveInlineNckhScore = async function(roundId, studentId, rawVal) {
