@@ -1,7 +1,29 @@
 import { getCouncilMemberScorerId, getCouncilMemberSlots } from './council-score-helpers.js';
+import { computeRoundRanking, getStudentDefenseScore } from './final-scores-ranking.js';
 
 // --- Module Bridges ---
 const getOfficialSupervisors = (reg) => (typeof window !== 'undefined' && window.getOfficialSupervisors ? window.getOfficialSupervisors(reg) : []);
+const findStudentInRound = (sid, roundId) => (typeof window !== 'undefined' && typeof window.findStudentInRound === 'function' ? window.findStudentInRound(sid, roundId) : null) || {};
+const formatStudentSupervisorsForDisplay = (sObj) => {
+  if (typeof window !== 'undefined' && typeof window.formatStudentSupervisorsForDisplay === 'function') {
+    return window.formatStudentSupervisorsForDisplay(sObj);
+  }
+  const officials = getOfficialSupervisors(sObj) || [];
+  if (officials.length > 0) return officials.map(o => o.supervisorName || o.name).filter(Boolean).join('; ');
+  return sObj?.acceptedSupervisorName || sObj?.supervisorName || sObj?.finalSupervisorName || '';
+};
+const getPreliminarySummary = (sid, roundId) => (typeof window !== 'undefined' && typeof window.getPreliminarySummary === 'function'
+  ? window.getPreliminarySummary(sid, roundId)
+  : { average: null, count: 0, excludedScores: [] });
+const getThesisFinalScore = (sid, roundId) => (typeof window !== 'undefined' && typeof window.getThesisFinalScore === 'function'
+  ? window.getThesisFinalScore(sid, roundId)
+  : null);
+const safeFmtToday = () => {
+  if (typeof window !== 'undefined' && typeof window.fmtToday === 'function') return window.fmtToday();
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const safeFmt24h = (v) => (typeof window !== 'undefined' && typeof window.fmt24h === 'function' ? window.fmt24h(v) : (v || ''));
 /**
  * IFA+ Graduation — Final Scores & Councils Excel Export
  */
@@ -55,33 +77,38 @@ window.onExportCouncilActivityChange = function(actId) {
 };
 
 window.exportRoundSummaryToExcel = async function() {
-  if (typeof XLSX === 'undefined') {
+  const xlsxLib = (typeof window !== 'undefined' && window.XLSX) ? window.XLSX : (typeof XLSX !== 'undefined' ? XLSX : null);
+  if (!xlsxLib) {
     showToast('Lỗi: Thư viện SheetJS chưa sẵn sàng!', 'error');
     return;
   }
 
-  const roundId = document.getElementById('admin-scoring-round-select')?.value || state.selectedRoundId;
-  const targetRound = (state.rounds || []).find(r => r.id === roundId);
-  if (!targetRound) return;
-
-  // Hydrate reviewDecisions for this round so council member scores are always present in Excel export
   try {
-    state.councilScores = state.councilScores || {};
-    const decSnap = await getDocs(collection(db, 'graduationRounds', roundId, 'reviewDecisions'));
-    if (decSnap && !decSnap.empty) {
-      decSnap.docs.forEach(d => {
-        const data = d.data();
-        if (!data || !data.activityId || !data.councilId || !data.studentId) return;
-        const resolvedScorer = data.scorerId || data.scorerEmail || data.decidedBy || d.id;
-        state.councilScores[`${data.activityId}_${data.councilId}_${data.studentId}_${resolvedScorer}`] = data;
-      });
+    const roundId = document.getElementById('admin-scoring-round-select')?.value || state.selectedRoundId || state.activeRound?.id;
+    const targetRound = (state.rounds || []).find(r => r.id === roundId);
+    if (!targetRound) {
+      showToast('Không tìm thấy đợt tốt nghiệp để xuất Excel!', 'warning');
+      return;
     }
-  } catch (e) {
-    console.warn('[exportRoundSummaryToExcel] Could not hydrate reviewDecisions:', e?.message || e);
-  }
 
-  const mode = document.querySelector('input[name="export_scores_mode"]:checked')?.value || 'selected';
-  const wb = XLSX.utils.book_new();
+    // Hydrate reviewDecisions for this round so council member scores are always present in Excel export
+    try {
+      state.councilScores = state.councilScores || {};
+      const decSnap = await getDocs(collection(db, 'graduationRounds', roundId, 'reviewDecisions'));
+      if (decSnap && !decSnap.empty) {
+        decSnap.docs.forEach(d => {
+          const data = d.data();
+          if (!data || !data.activityId || !data.councilId || !data.studentId) return;
+          const resolvedScorer = data.scorerId || data.scorerEmail || data.decidedBy || d.id;
+          state.councilScores[`${data.activityId}_${data.councilId}_${data.studentId}_${resolvedScorer}`] = data;
+        });
+      }
+    } catch (e) {
+      console.warn('[exportRoundSummaryToExcel] Could not hydrate reviewDecisions:', e?.message || e);
+    }
+
+    const mode = document.querySelector('input[name="export_scores_mode"]:checked')?.value || 'selected';
+    const wb = xlsxLib.utils.book_new();
 
   // 0. DIEM_TONG_KET_TM SHEET (matches Excel template "ĐIỂM TỔNG + TM" with live Excel formulas)
   const ranking = computeRoundRanking(roundId);
@@ -459,7 +486,7 @@ window.exportRoundSummaryToExcel = async function() {
   ];
   logs.forEach(l => {
     auditData.push([
-      fmt24h(l.createdAt),
+      safeFmt24h(l.createdAt),
       sanitizeExcelCell(l.action || 'calibration'),
       sanitizeExcelCell(l.councilId || l.roundId || ''),
       sanitizeExcelCell(l.studentName || l.studentId || ''),
@@ -470,13 +497,17 @@ window.exportRoundSummaryToExcel = async function() {
       sanitizeExcelCell(l.reason || '')
     ]);
   });
-  const wsAudit = XLSX.utils.aoa_to_sheet(auditData);
-  XLSX.utils.book_append_sheet(wb, wsAudit, 'AUDIT');
+  const wsAudit = xlsxLib.utils.aoa_to_sheet(auditData);
+  xlsxLib.utils.book_append_sheet(wb, wsAudit, 'AUDIT');
 
   const safeRoundSlug = (targetRound.slug || targetRound.id || 'Round').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = `Tong-ket_${safeRoundSlug}_${fmtToday()}.xlsx`;
-  XLSX.writeFile(wb, filename);
+  const filename = `Tong-ket_${safeRoundSlug}_${safeFmtToday()}.xlsx`;
+  xlsxLib.writeFile(wb, filename);
   showToast(`✓ Đã xuất thành công file: ${filename}`, 'success');
+  } catch (err) {
+    console.error('[exportRoundSummaryToExcel] Failed:', err);
+    showToast('Lỗi xuất Excel: ' + (err?.message || err), 'error');
+  }
 };
 
 window.exportActivityCouncilsToExcel = function() {
