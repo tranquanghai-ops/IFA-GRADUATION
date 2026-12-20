@@ -25,14 +25,14 @@ export function getStudentDefenseScore(studentId, roundId = null) {
       const asgns = act.councilStudentAssignments || [];
       const hasStudent = asgns.some(a => a.councilId === c.id && a.studentId === studentId);
       if (hasStudent) {
-        // If council already has finalDefenseScores cached
-        if (c.finalDefenseScores?.[studentId]?.score !== undefined) {
-          return c.finalDefenseScores[studentId].score;
-        }
-        // Otherwise compute via getOfficialDefenseScore
+        // Compute live via getOfficialDefenseScore first so newly entered GVHD score is always averaged in
         const official = getOfficialDefenseScore(studentId, c, act, targetRound);
         if (official && official.score !== null) {
-          return official.score; // Full precision IEEE 754 float
+          return official.score; // Full precision IEEE 754 float: AVERAGE(GVHD, CT, UV, TK)
+        }
+        // Fallback to cached finalDefenseScores if live council decisions are not loaded
+        if (c.finalDefenseScores?.[studentId]?.score !== undefined) {
+          return c.finalDefenseScores[studentId].score;
         }
       }
     }
@@ -98,10 +98,17 @@ export function getFinalScore(studentId, roundId = null) {
     }
   }
 
+  // D. NCKH Bonus Score (optional, default 0)
+  const rawNckh = targetRound.nckhScores?.[studentId];
+  const nckhVal = (rawNckh !== undefined && rawNckh !== null && rawNckh !== '' && !isNaN(Number(rawNckh)))
+    ? Number(rawNckh)
+    : 0;
+
   const components = {
     gvhd: gvhdRaw !== null ? { raw: gvhdRaw, display: gvhdRaw.toFixed(1) } : null,
     tm: tmRaw !== null ? { raw: tmRaw, display: tmRaw.toFixed(2) } : null,
-    defense: defRaw !== null ? { raw: defRaw, display: defRaw.toFixed(2) } : null
+    defense: defRaw !== null ? { raw: defRaw, display: defRaw.toFixed(2) } : null,
+    nckh: { raw: nckhVal, display: nckhVal > 0 ? `+${nckhVal.toFixed(2).replace(/\.?0+$/, '')}` : '0' }
   };
 
   if (missing.length > 0) {
@@ -115,8 +122,11 @@ export function getFinalScore(studentId, roundId = null) {
     };
   }
 
-  // FULL IEEE 754 PRECISION: NO intermediate rounding!
-  const rawScore = (gvhdRaw * (wSup / 100)) + (tmRaw * (wThe / 100)) + (defRaw * (wDef / 100));
+  // Official formula:
+  // TM = (TM_GVHD + TM_GVPB) / 2
+  // BV = AVERAGE(GVHD, CT, UV, TK, ...)
+  // Final = ((BV * 2) + TM) / 3 + NCKH
+  const rawScore = (((defRaw * 2) + tmRaw) / 3) + nckhVal;
   const displayScore = rawScore.toFixed(2);
 
   return {
@@ -407,7 +417,7 @@ export function computeRoundRanking(roundId) {
 
   return {
     rankedStudents,
-    incompleteStudents,
+    incompleteStudents: incompleteList,
     hasTrueTie: Object.keys(tieGroups).length > 0,
     tieGroups,
     isFinalized: Boolean(targetRound.finalScoreConfig?.isFinalized),

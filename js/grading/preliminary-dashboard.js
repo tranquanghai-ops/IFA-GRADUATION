@@ -1956,6 +1956,15 @@ window.renderAdminScoresTable = function() {
       ? `<strong class="font-mono text-sm text-indigo-950 bg-indigo-50/80 px-2.5 py-1 rounded-lg border border-indigo-200">${finalInfo.displayScore}</strong>`
       : `<span class="text-amber-700 font-semibold text-xs" title="${(finalInfo.missing || []).join(', ')}">Chưa đủ</span>`;
 
+    const nckhRaw = targetRound.nckhScores?.[sid];
+    const nckhInputVal = (nckhRaw !== undefined && nckhRaw !== null && nckhRaw !== '' && !isNaN(Number(nckhRaw))) ? Number(nckhRaw) : '';
+    const nckhCellHtml = state.isAdmin
+      ? `<input type="number" min="0" max="5" step="0.1" value="${nckhInputVal}" placeholder="0"
+          aria-label="Điểm cộng NCKH của ${name}"
+          onchange="saveInlineNckhScore('${targetRound.id}', '${sid}', this.value)"
+          class="w-16 p-1 text-center font-mono font-bold text-xs border border-amber-300 rounded-lg bg-amber-50/40 focus:ring-2 focus:ring-amber-500">`
+      : `<span class="font-mono font-bold text-xs text-amber-800">${nckhInputVal !== '' ? `+${nckhInputVal}` : '0'}</span>`;
+
     return `
       <tr class="hover:bg-slate-50 transition-colors">
         <td class="p-3 text-center font-mono font-bold text-slate-400">${idx + 1}</td>
@@ -1967,6 +1976,7 @@ window.renderAdminScoresTable = function() {
         <td class="p-3 text-center whitespace-nowrap">${tmPbDisplay}</td>
         <td class="p-3 text-center whitespace-nowrap">${tmFinalDisplay}</td>
         <td class="p-3 text-center whitespace-nowrap">${defDisplay}</td>
+        <td class="p-3 text-center whitespace-nowrap">${nckhCellHtml}</td>
         <td class="p-3 text-center whitespace-nowrap">${finalDisplay}</td>
         <td class="p-3 text-center whitespace-nowrap space-x-1">
           <button type="button" onclick="openAdminStudentScoreDetail('${sid}')" class="px-2 py-1 bg-white hover:bg-slate-100 border border-slate-300 rounded-lg font-bold text-slate-700 text-xs shadow-xs" title="Xem chi tiết các điểm thành phần">
@@ -1981,6 +1991,35 @@ window.renderAdminScoresTable = function() {
       </tr>
     `;
   }).join('');
+};
+
+window.saveInlineNckhScore = async function(roundId, studentId, rawVal) {
+  if (!state.isAdmin) {
+    showToast('Chỉ Quản trị viên mới có quyền nhập điểm cộng NCKH!', 'error');
+    return;
+  }
+  const targetRound = (state.rounds || []).find(r => r.id === roundId);
+  if (!targetRound || !studentId) return;
+  const trimmed = String(rawVal ?? '').trim();
+  const isClear = trimmed === '';
+  const numVal = isClear ? null : Number(trimmed);
+  if (!isClear && (isNaN(numVal) || numVal < 0 || numVal > 5)) {
+    showToast('Điểm cộng NCKH phải nằm trong khoảng từ 0 đến 5!', 'warning');
+    return;
+  }
+  targetRound.nckhScores = targetRound.nckhScores || {};
+  if (isClear) delete targetRound.nckhScores[studentId];
+  else targetRound.nckhScores[studentId] = numVal;
+  try {
+    await updateDoc(doc(db, 'graduationRounds', roundId), {
+      [`nckhScores.${studentId}`]: isClear ? null : numVal
+    });
+    showToast(`✓ Đã lưu điểm +NCKH cho ${studentId}${isClear ? ' (0)' : `: +${numVal}`}`, 'success');
+    renderAdminScoresTable();
+  } catch (err) {
+    console.error('saveInlineNckhScore error:', err);
+    showToast('Không lưu được điểm NCKH: ' + (err?.message || err?.code || 'Lỗi'), 'error');
+  }
 };
 
 // --- 7. ADMIN STUDENT SCORE DETAIL MODAL ---
