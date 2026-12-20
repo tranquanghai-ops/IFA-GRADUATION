@@ -932,7 +932,9 @@ export function openCouncilScoreDetailModal(studentId, phase) {
   const verdictEl = document.getElementById('council-detail-verdict-badge');
   if (verdictEl) {
     if (reviewData.isFinalized) {
-      if (reviewData.isPassed) {
+      if (reviewData.isAbsent || String(reviewData.letterGrade || '').toUpperCase() === 'V') {
+        verdictEl.innerHTML = '<span class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-300">V — Vắng mặt</span>';
+      } else if (reviewData.isPassed) {
         verdictEl.innerHTML = '<span class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Đạt yêu cầu</span>';
       } else {
         verdictEl.innerHTML = '<span class="inline-flex items-center gap-1 px-3 py-1 rounded-full text-xs font-bold bg-rose-100 text-rose-800 border border-rose-300">✕ Không đạt yêu cầu</span>';
@@ -1289,7 +1291,8 @@ const LETTER_SCORE_MAP = {
   'B-': { score: 6.7, label: 'Trung bình khá', passed: true },
   'C+': { score: 6.2, label: 'Trung bình', passed: false },
   'C': { score: 5.7, label: 'Trung bình yếu', passed: false },
-  'F': { score: 0.0, label: 'Kém', passed: false }
+  'F': { score: 0.0, label: 'Kém', passed: false },
+  'V': { score: null, label: 'Vắng mặt', passed: false, isAbsent: true }
 };
 
 export function onAdjustScoreLetterChanged() {
@@ -1300,11 +1303,13 @@ export function onAdjustScoreLetterChanged() {
 
   if (letter && LETTER_SCORE_MAP[letter]) {
     const item = LETTER_SCORE_MAP[letter];
-    if (previewNum) previewNum.textContent = item.score.toFixed(1);
+    if (previewNum) previewNum.textContent = item.score === null ? 'Không có điểm' : item.score.toFixed(1);
     if (previewVerdict) {
-      previewVerdict.innerHTML = item.passed
-        ? '<span class="text-emerald-700 font-bold">✓ Đạt yêu cầu</span>'
-        : '<span class="text-rose-700 font-bold">✕ Không đạt</span>';
+      previewVerdict.innerHTML = item.isAbsent
+        ? '<span class="text-rose-700 font-bold">V — Vắng mặt</span>'
+        : item.passed
+          ? '<span class="text-emerald-700 font-bold">✓ Đạt yêu cầu</span>'
+          : '<span class="text-rose-700 font-bold">✕ Không đạt</span>';
     }
     if (previewBox) previewBox.classList.remove('hidden');
   } else {
@@ -1377,8 +1382,9 @@ export async function confirmAdjustCouncilScore() {
 
   try {
     const mapped = LETTER_SCORE_MAP[letter];
+    const isAbsent = Boolean(mapped.isAbsent);
     const newScore = mapped.score;
-    const newVerdict = mapped.passed ? 'passed' : 'failed';
+    const newVerdict = isAbsent ? 'absent' : (mapped.passed ? 'passed' : 'failed');
     const currentUserEmail = (typeof state !== 'undefined' && state.user?.email) || 'admin';
     const adjustTimestamp = new Date().toISOString();
 
@@ -1387,6 +1393,7 @@ export async function confirmAdjustCouncilScore() {
       formattedScore: letter,
       letterGrade: letter,
       letterLabel: mapped.label,
+      isAbsent,
       isPassed: mapped.passed,
       verdict: newVerdict,
       isFinalized: true,
@@ -1481,7 +1488,8 @@ export async function confirmAdjustCouncilScore() {
     renderAdminProgressReviewTable(ctx.phase || 1);
 
     if (typeof showToast === 'function') {
-      showToast(`✓ Đã điều chỉnh điểm của sinh viên ${ctx.studentId} thành ${letter} (${newScore.toFixed(1)}).`, 'success');
+      const scoreText = isAbsent ? 'V (Vắng mặt — Không có điểm)' : `${letter} (${newScore.toFixed(1)})`;
+      showToast(`✓ Đã điều chỉnh kết quả của sinh viên ${ctx.studentId} thành ${scoreText}.`, 'success');
     }
   } catch (err) {
     console.error('[AdjustScore] Error:', err);
