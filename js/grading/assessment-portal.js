@@ -643,16 +643,17 @@ window.renderAssessmentDuyetList = function(phase) {
       return { status: 'unscored', score: null };
     }
     const sc = targetRound.progressReviews?.['duyet_' + phase]?.[sid];
-    if (sc && (sc.status === 'passed' || sc.status === 'failed' || sc.status === 'completed')) {
+    if (sc && (sc.status === 'passed' || sc.status === 'failed' || sc.status === 'completed' || sc.status === 'absent' || sc.isAbsent)) {
       const passCheck = (typeof window.isProgressReviewPassed === 'function')
         ? window.isProgressReviewPassed
         : ((letter, num) => {
             if (letter) return ['A+', 'A', 'A-', 'B+', 'B', 'B-'].includes(String(letter).trim().toUpperCase());
             return num !== null && Number(num) >= 7.0;
           });
-      const letter = sc.letterGrade || (typeof sc.value === 'string' && /[A-DF]/i.test(sc.value) ? sc.value : null);
-      const isPassed = sc.status === 'passed' ? true : (sc.status === 'failed' ? false : passCheck(letter, sc.score));
-      return { status: 'completed', score: sc.score, letterGrade: letter, isPassed };
+      const letter = sc.letterGrade || (typeof sc.value === 'string' && /[A-DFV]/i.test(sc.value) ? sc.value : null);
+      const isAbsent = Boolean(sc.isAbsent) || sc.status === 'absent' || String(letter || '').toUpperCase() === 'V';
+      const isPassed = isAbsent ? false : (sc.status === 'passed' ? true : (sc.status === 'failed' ? false : passCheck(letter, sc.score)));
+      return { status: 'completed', score: sc.score, letterGrade: letter, isAbsent, isPassed };
     }
     if (sc && sc.status === 'draft') {
       return { status: 'draft', score: sc.score };

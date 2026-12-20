@@ -333,15 +333,17 @@ export function getProgressReviewData(studentId, phase, targetRound) {
 
       const official = resolveOfficial ? resolveOfficial(sid, council, act, targetRound) : null;
 
-      if (official && (official.score !== null || official.letterGrade !== null)) {
+      if (official && (official.score !== null || official.letterGrade !== null || official.isAbsent)) {
         const letter = official.letterGrade || (act.scoringConfig?.mode === 'letter' && official.formattedScore !== '--' ? official.formattedScore : null);
+        const isAbsent = Boolean(official.isAbsent) || String(letter || '').toUpperCase() === 'V';
         const numScore = official.score !== null ? Number(official.score) : null;
-        const isPassed = isProgressReviewPassed(letter, numScore);
+        const isPassed = isAbsent ? false : isProgressReviewPassed(letter, numScore);
         return {
-          status: isPassed ? 'passed' : 'failed',
+          status: isAbsent ? 'absent' : (isPassed ? 'passed' : 'failed'),
           score: numScore,
           letterGrade: letter,
-          letterLabel: official.letterLabel || '',
+          letterLabel: official.letterLabel || (isAbsent ? 'Vắng mặt' : ''),
+          isAbsent,
           displayScore: letter || (numScore !== null ? numScore.toFixed(1) : '--'),
           referenceScore: numScore !== null ? numScore.toFixed(2) : null,
           isPassed,
@@ -358,18 +360,20 @@ export function getProgressReviewData(studentId, phase, targetRound) {
   const legacy = targetRound.progressReviews?.['duyet_' + phase]?.[sid];
   if (legacy) {
     const rawScore = legacy.score !== undefined && legacy.score !== null ? Number(legacy.score) : null;
-    const letter = legacy.letterGrade || (typeof legacy.value === 'string' && /[A-DF]/i.test(legacy.value) ? legacy.value : null);
+    const letter = legacy.letterGrade || (typeof legacy.value === 'string' && /[A-DFV]/i.test(legacy.value) ? legacy.value : null);
     const status = legacy.status || 'pending';
-    const isPassed = status === 'passed' ? true : (status === 'failed' ? false : isProgressReviewPassed(letter, rawScore));
+    const isAbsent = Boolean(legacy.isAbsent) || status === 'absent' || String(letter || '').toUpperCase() === 'V';
+    const isPassed = isAbsent ? false : (status === 'passed' ? true : (status === 'failed' ? false : isProgressReviewPassed(letter, rawScore)));
     return {
-      status: isPassed ? 'passed' : (status === 'revision' ? 'revision' : (status === 'pending' ? 'pending' : 'failed')),
+      status: isAbsent ? 'absent' : (isPassed ? 'passed' : (status === 'revision' ? 'revision' : (status === 'pending' ? 'pending' : 'failed'))),
       score: rawScore,
       letterGrade: letter,
-      letterLabel: legacy.letterLabel || '',
+      letterLabel: legacy.letterLabel || (isAbsent ? 'Vắng mặt' : ''),
+      isAbsent,
       displayScore: letter || (rawScore !== null ? rawScore.toFixed(1) : '--'),
       referenceScore: rawScore !== null ? rawScore.toFixed(2) : null,
       isPassed,
-      isFinalized: status === 'passed' || status === 'failed' || status === 'completed',
+      isFinalized: status === 'passed' || status === 'failed' || status === 'completed' || status === 'absent' || isAbsent,
       source: 'progressReviews'
     };
   }

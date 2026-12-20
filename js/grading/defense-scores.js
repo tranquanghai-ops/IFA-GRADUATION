@@ -362,6 +362,7 @@ window.finalizeCouncilSession = async function() {
       letterGrade: official.letterGrade,
       letterLabel: official.letterLabel,
       formattedScore: official.formattedScore,
+      isAbsent: Boolean(official.isAbsent),
       completedScoresCount: official.allScoresCount,
       finalizedAt: new Date().toISOString()
     };
@@ -381,7 +382,13 @@ window.finalizeCouncilSession = async function() {
     for (const asgn of assignments) {
       const sId = asgn.studentId;
       const fin = council.finalDefenseScores[sId];
-      if (fin && (fin.score !== null || fin.letterGrade !== null)) {
+      if (fin && (fin.score !== null || fin.letterGrade !== null || fin.isAbsent)) {
+        const isFinAbsent = Boolean(fin.isAbsent) || String(fin.letterGrade || '').trim().toUpperCase() === 'V';
+        const isFinPassed = isFinAbsent
+          ? false
+          : (typeof window.isProgressReviewPassed === 'function'
+            ? window.isProgressReviewPassed(fin.letterGrade, fin.score)
+            : ((fin.score !== null && fin.score >= 7.0) || (fin.letterGrade && !['C+', 'C', 'C-', 'D+', 'D', 'D-', 'F', 'V'].includes(String(fin.letterGrade).trim().toUpperCase()))));
         targetRound.progressReviews['duyet_' + phase][sId] = {
           roundId: targetRound.id,
           studentId: sId,
@@ -389,7 +396,8 @@ window.finalizeCouncilSession = async function() {
           score: fin.score,
           letterGrade: fin.letterGrade,
           letterLabel: fin.letterLabel,
-          status: (fin.score !== null && fin.score >= 5) || (fin.letterGrade && !['D', 'D-', 'F'].includes(fin.letterGrade)) ? 'passed' : 'failed',
+          isAbsent: isFinAbsent,
+          status: isFinAbsent ? 'absent' : (isFinPassed ? 'passed' : 'failed'),
           councilId: council.id,
           councilName: council.name,
           finalizedAt: council.finalizedAt,
