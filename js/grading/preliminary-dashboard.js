@@ -226,28 +226,33 @@ export function getProgressReviewData(studentId, phase, targetRound) {
     state.councilScores = { ...(targetRound.councilScores || {}), ...(state.councilScores || {}) };
   }
 
-  // 1. Check Authoritative Published / Snapshot Results (Tier B snapshot & Tier C student results)
-  const snapshotRes = targetRound.publishedProgressReviews?.[pKey]?.studentResults?.[sid]
-    || targetRound.publishedProgressReviews?.[pKey]?.studentResults?.[sid.toUpperCase()]
-    || targetRound.publishedProgressReviews?.[pKey]?.studentResults?.[sid.toLowerCase()]
-    || (typeof state !== 'undefined' && state.publishedProgressReviews?.[`${roundId}_${pKey}`]?.studentResults?.[sid])
-    || targetRound.publishedReviews?.[pKey]?.studentResults?.[sid]
-    || targetRound.publishedReviews?.[pKey]?.studentResults?.[sid.toUpperCase()]
-    || targetRound.publishedReviews?.[pKey]?.studentResults?.[sid.toLowerCase()]
-    || (typeof state !== 'undefined' && state.cachedPublishedResults?.[`${roundId}_${sid}_${pKey}`])
-    || (typeof state !== 'undefined' && state.cachedPublishedResults?.[`${roundId}_${sid}`]?.reviews?.[pKey]);
+  // 1. Check Authoritative Published / Snapshot Results (ONLY when this phase is currently published)
+  const isPhaseCurrentlyPublished = isProgressReviewPublished(phase, targetRound);
+  const snapshotRes = isPhaseCurrentlyPublished
+    ? (targetRound.publishedProgressReviews?.[pKey]?.studentResults?.[sid]
+      || targetRound.publishedProgressReviews?.[pKey]?.studentResults?.[sid.toUpperCase()]
+      || targetRound.publishedProgressReviews?.[pKey]?.studentResults?.[sid.toLowerCase()]
+      || (typeof state !== 'undefined' && state.publishedProgressReviews?.[`${roundId}_${pKey}`]?.studentResults?.[sid])
+      || targetRound.publishedReviews?.[pKey]?.studentResults?.[sid]
+      || targetRound.publishedReviews?.[pKey]?.studentResults?.[sid.toUpperCase()]
+      || targetRound.publishedReviews?.[pKey]?.studentResults?.[sid.toLowerCase()]
+      || (typeof state !== 'undefined' && state.cachedPublishedResults?.[`${roundId}_${sid}_${pKey}`])
+      || (typeof state !== 'undefined' && state.cachedPublishedResults?.[`${roundId}_${sid}`]?.reviews?.[pKey]))
+    : null;
 
   if (snapshotRes && (snapshotRes.letterGrade || (snapshotRes.score !== null && snapshotRes.score !== undefined) || snapshotRes.value)) {
-    const letter = snapshotRes.letterGrade || (typeof snapshotRes.value === 'string' && /[A-DF]/i.test(snapshotRes.value) ? snapshotRes.value : null);
+    const letter = snapshotRes.letterGrade || (typeof snapshotRes.value === 'string' && /[A-DFV]/i.test(snapshotRes.value) ? snapshotRes.value : null);
+    const isAbsent = Boolean(snapshotRes.isAbsent) || String(letter || '').toUpperCase() === 'V';
     const numScore = (snapshotRes.score !== undefined && snapshotRes.score !== null) ? Number(snapshotRes.score) : ((snapshotRes.numericValue !== undefined && snapshotRes.numericValue !== null) ? Number(snapshotRes.numericValue) : null);
-    const isPassed = (snapshotRes.isPassed !== undefined) ? Boolean(snapshotRes.isPassed) : isProgressReviewPassed(letter, numScore);
-    const status = snapshotRes.status || (isPassed ? 'passed' : 'failed');
+    const isPassed = isAbsent ? false : ((snapshotRes.isPassed !== undefined) ? Boolean(snapshotRes.isPassed) : isProgressReviewPassed(letter, numScore));
+    const status = snapshotRes.status || (isAbsent ? 'absent' : (isPassed ? 'passed' : 'failed'));
 
     return {
-      status: status === 'revoked' ? 'revoked' : (isPassed ? 'passed' : (status === 'revision' ? 'revision' : 'failed')),
+      status: status === 'revoked' ? 'revoked' : (isAbsent ? 'absent' : (isPassed ? 'passed' : (status === 'revision' ? 'revision' : 'failed'))),
       score: numScore,
       letterGrade: letter,
-      letterLabel: snapshotRes.letterLabel || '',
+      letterLabel: snapshotRes.letterLabel || (isAbsent ? 'Vắng mặt' : ''),
+      isAbsent,
       displayScore: letter || (numScore !== null ? numScore.toFixed(1) : '--'),
       referenceScore: (snapshotRes.referenceScore !== undefined && snapshotRes.referenceScore !== null) ? String(snapshotRes.referenceScore) : (numScore !== null ? numScore.toFixed(2) : null),
       isPassed,
@@ -273,14 +278,16 @@ export function getProgressReviewData(studentId, phase, targetRound) {
     const officialAdjustedKey = `${act?.id}_${council.id}_${sid}_official_adjusted`;
     const officialDecision = state.councilScores[officialKey] || state.councilScores[officialAdjustedKey];
     if (officialDecision && (officialDecision.value || officialDecision.numericValue !== undefined || officialDecision.letterGrade)) {
-      const letter = officialDecision.letterGrade || officialDecision.selectedLetterCode || (typeof officialDecision.value === 'string' && /[A-DF]/i.test(officialDecision.value) ? officialDecision.value : null);
+      const letter = officialDecision.letterGrade || officialDecision.selectedLetterCode || (typeof officialDecision.value === 'string' && /[A-DFV]/i.test(officialDecision.value) ? officialDecision.value : null);
+      const isAbsent = Boolean(officialDecision.isAbsent) || String(letter || '').toUpperCase() === 'V';
       const numScore = officialDecision.numericValue !== undefined && officialDecision.numericValue !== null ? Number(officialDecision.numericValue) : (typeof officialDecision.value === 'number' ? Number(officialDecision.value) : null);
-      const isPassed = isProgressReviewPassed(letter, numScore);
+      const isPassed = isAbsent ? false : isProgressReviewPassed(letter, numScore);
       return {
-        status: isPassed ? 'passed' : 'failed',
+        status: isAbsent ? 'absent' : (isPassed ? 'passed' : 'failed'),
         score: numScore,
         letterGrade: letter,
-        letterLabel: officialDecision.letterLabel || '',
+        letterLabel: officialDecision.letterLabel || (isAbsent ? 'Vắng mặt' : ''),
+        isAbsent,
         displayScore: letter || (numScore !== null ? numScore.toFixed(1) : '--'),
         referenceScore: numScore !== null ? numScore.toFixed(2) : null,
         isPassed,
@@ -296,13 +303,15 @@ export function getProgressReviewData(studentId, phase, targetRound) {
   if (council && council.finalDefenseScores?.[sid]) {
     const cached = council.finalDefenseScores[sid];
     const letter = cached.letterGrade || (act.scoringConfig?.mode === 'letter' && cached.formattedScore !== '--' ? cached.formattedScore : null);
+    const isAbsent = Boolean(cached.isAbsent) || String(letter || '').toUpperCase() === 'V';
     const numScore = cached.score !== undefined && cached.score !== null ? Number(cached.score) : null;
-    const isPassed = isProgressReviewPassed(letter, numScore);
+    const isPassed = isAbsent ? false : isProgressReviewPassed(letter, numScore);
     return {
-      status: isPassed ? 'passed' : 'failed',
+      status: isAbsent ? 'absent' : (isPassed ? 'passed' : 'failed'),
       score: numScore,
       letterGrade: letter,
-      letterLabel: cached.letterLabel || '',
+      letterLabel: cached.letterLabel || (isAbsent ? 'Vắng mặt' : ''),
+      isAbsent,
       displayScore: letter || (numScore !== null ? numScore.toFixed(1) : '--'),
       referenceScore: numScore !== null ? numScore.toFixed(2) : null,
       isPassed,
@@ -1411,9 +1420,13 @@ export async function confirmAdjustCouncilScore() {
     // Update round-level cache if present
     ctx.targetRound.councilScores = ctx.targetRound.councilScores || {};
     ctx.targetRound.councilScores[`${ctx.act?.id}_${ctx.council.id}_${ctx.studentId}`] = scorePayload;
+    ctx.targetRound.councilScores[`${ctx.act?.id}_${ctx.council.id}_${ctx.studentId}_official`] = scorePayload;
+    ctx.targetRound.councilScores[`${ctx.act?.id}_${ctx.council.id}_${ctx.studentId}_official_adjusted`] = scorePayload;
 
     if (typeof state !== 'undefined' && state.councilScores) {
       state.councilScores[`${ctx.act?.id}_${ctx.council.id}_${ctx.studentId}`] = scorePayload;
+      state.councilScores[`${ctx.act?.id}_${ctx.council.id}_${ctx.studentId}_official`] = scorePayload;
+      state.councilScores[`${ctx.act?.id}_${ctx.council.id}_${ctx.studentId}_official_adjusted`] = scorePayload;
     }
 
     const rawUpdate = (typeof window !== 'undefined') ? (window.updateDoc || window.rawUpdateDoc) : null;
@@ -1746,6 +1759,8 @@ window.renderAdminProgressReviewTable = function(phase) {
       statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">✓ Đạt yêu cầu</span>';
     } else if (status === 'revision') {
       statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-900 border border-amber-300">⚠️ Cần bổ sung</span>';
+    } else if (status === 'absent' || reviewData.isAbsent) {
+      statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">V — Vắng mặt</span>';
     } else if (status === 'failed') {
       statusBadge = '<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800 border border-rose-300">✕ Không đạt yêu cầu</span>';
     }
