@@ -531,28 +531,30 @@ window.exportRoundSummaryToExcel = async function() {
   }
   xlsxLib.utils.book_append_sheet(wb, wsTongKet, 'TONG_KET');
 
-  // 2. XEP_HANG SHEET
+  // 2. XEP_HANG SHEET (ranked strictly by Defense Score BV = TBC(GVHD + HĐ), excluding TM and NCKH)
   const xepHangData = [
-    ['Hạng', 'MSSV', 'Họ và tên', 'Điểm hiển thị', 'Điểm chi tiết (Raw)', 'Danh hiệu', 'Ghi chú đồng điểm']
+    ['Hạng', 'MSSV', 'Họ và tên', 'Điểm Bảo vệ (Xếp hạng)', 'Điểm Bảo vệ (Raw)', 'Danh hiệu', 'Ghi chú đồng điểm']
   ];
   ranking.rankedStudents.filter(st => isNotStopped(st.studentId)).forEach(st => {
+    const bvRaw = st.defenseScore ?? st.components?.defense?.raw ?? null;
     xepHangData.push([
       st.rank,
       sanitizeExcelCell(st.studentId),
       sanitizeExcelCell(st.fullName),
-      st.rawScore !== null && st.rawScore !== undefined ? Number(st.rawScore.toFixed(1)) : '',
-      st.rawScore,
+      bvRaw !== null && bvRaw !== undefined ? Number(Number(bvRaw).toFixed(1)) : '',
+      bvRaw !== null && bvRaw !== undefined ? bvRaw : '',
       sanitizeExcelCell(st.title || ''),
       st.isTie ? 'Đồng điểm' : ''
     ]);
   });
   const wsXepHang = xlsxLib.utils.aoa_to_sheet(xepHangData);
-  wsXepHang['!cols'] = [{ wch: 7 }, { wch: 12 }, { wch: 24 }, { wch: 13 }, { wch: 16 }, { wch: 18 }, { wch: 16 }];
+  wsXepHang['!cols'] = [{ wch: 7 }, { wch: 12 }, { wch: 24 }, { wch: 18 }, { wch: 18 }, { wch: 18 }, { wch: 16 }];
   styleRange(wsXepHang, 0, 0, 0, 6, makeStyle({ bold: true, size: 10, fill: 'D9E6FC', align: 'center' }));
   if (xepHangData.length > 1) {
     styleRange(wsXepHang, 1, 0, xepHangData.length - 1, 6, makeStyle({ size: 10, align: 'left' }));
     styleRange(wsXepHang, 1, 0, xepHangData.length - 1, 1, makeStyle({ size: 10, align: 'center' }));
     styleRange(wsXepHang, 1, 3, xepHangData.length - 1, 3, makeStyle({ bold: true, size: 10, align: 'center', numFmt: '0.0' }));
+    styleRange(wsXepHang, 1, 4, xepHangData.length - 1, 4, makeStyle({ size: 10, align: 'center', numFmt: '0.00' }));
   }
   xlsxLib.utils.book_append_sheet(wb, wsXepHang, 'XEP_HANG');
 

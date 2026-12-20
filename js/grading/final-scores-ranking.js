@@ -325,13 +325,18 @@ export function computeRoundRanking(roundId) {
 
   allStudents.forEach(st => {
     const fScore = getFinalScore(st.studentId, targetRound.id);
-    if (fScore.complete) {
+    const defenseRaw = fScore.components?.defense?.raw;
+    if (typeof defenseRaw === 'number' && !isNaN(defenseRaw)) {
       completedList.push({
         studentId: st.studentId,
         fullName: st.fullName,
-        rawScore: fScore.rawScore, // Full IEEE 754 precision
+        defenseScore: defenseRaw, // Ranking strictly uses defense score (BV = TBC(GVHD + HĐ)), NOT TM or NCKH
+        defenseDisplay: defenseRaw.toFixed(1),
+        rawScore: fScore.rawScore,
         displayScore: fScore.displayScore,
-        components: fScore.components
+        components: fScore.components,
+        finalComplete: fScore.complete,
+        missing: fScore.missing || []
       });
     } else {
       incompleteList.push({
@@ -343,16 +348,16 @@ export function computeRoundRanking(roundId) {
     }
   });
 
-  // SORT STRICTLY BY RAW SCORE DESCENDING (NEVER SORT BY DISPLAY ROUNDED!)
-  completedList.sort((a, b) => b.rawScore - a.rawScore);
+  // SORT STRICTLY BY DEFENSE SCORE DESCENDING (exclude TM & NCKH from Thủ khoa / Á khoa ranking!)
+  completedList.sort((a, b) => b.defenseScore - a.defenseScore);
 
-  // Group True Ties (epsilon < 1e-9)
+  // Group True Ties (epsilon < 1e-9) on defenseScore
   const tieGroups = {};
   let tieGroupIdCounter = 1;
   for (let i = 0; i < completedList.length - 1; i++) {
     const a = completedList[i];
     const b = completedList[i + 1];
-    if (Math.abs(a.rawScore - b.rawScore) < 1e-9) {
+    if (Math.abs(a.defenseScore - b.defenseScore) < 1e-9) {
       let gId = a.tieGroup;
       if (!gId) {
         gId = 'tie_' + (tieGroupIdCounter++);
